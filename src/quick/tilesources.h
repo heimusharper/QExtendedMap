@@ -20,6 +20,13 @@ public:
     QVariantList matrices;
     QUrl tileUrl(int z, int x, int y) const override;
     std::optional<TileMatrix> matrix(int z) const;
+    Q_INVOKABLE void loadCapabilities(const QUrl &url);
+    bool applyCapabilities(const QByteArray &xml, const QUrl &url, QString *error);
+signals:
+    void capabilitiesLoaded();
+    void capabilitiesError(QString message);
+private:
+    quint64 revision = 0;
 };
 
 class MbTilesSource : public XyzTileSource {

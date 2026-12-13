@@ -2,11 +2,10 @@
 
 #include "maptransform.h"
 #include "xyztilesource.h"
+#include "rastertilelayer.h"
 #include <QQuickItem>
 
 namespace qem {
-
-class RasterTileLayer;
 
 class ExtendedMap : public QQuickItem {
     Q_OBJECT
@@ -19,6 +18,7 @@ class ExtendedMap : public QQuickItem {
     Q_PROPERTY(double bearing READ bearing WRITE setBearing NOTIFY bearingChanged)
     Q_PROPERTY(double tilt READ tilt WRITE setTilt NOTIFY tiltChanged)
     Q_PROPERTY(double zoomLevel READ zoomLevel WRITE setZoomLevel NOTIFY zoomLevelChanged)
+    Q_PROPERTY(RasterTileLayer *baseLayer READ baseLayer CONSTANT)
     Q_PROPERTY(XyzTileSource* source READ source WRITE setSource NOTIFY sourceChanged)
 public:
     explicit ExtendedMap(QQuickItem *parent = nullptr);
@@ -28,6 +28,7 @@ public:
     void setBearing(double value);
     void setTilt(double value);
     double zoomLevel() const { return camera.zoomLevel; }
+    RasterTileLayer *baseLayer() const { return base; }
     XyzTileSource *source() const;
     XyzTileSource::Projection mapProjection() const { return model; }
     QString crs() const { return customCrs; }

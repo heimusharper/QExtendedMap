@@ -1,3 +1,4 @@
+#include "../examples/providers.h"
 #include "rasterwarp.h"
 #include "projprojection.h"
 #include "tilesources.h"
@@ -24,6 +25,134 @@ using namespace qem;
 class QuickTest : public QObject {
     Q_OBJECT
 private slots:
+    void googleSession()
+    {
+        class Stub : public QNetworkAccessManager {
+        public:
+            QList<QUrl> urls;
+            QByteArray sessionBody;
+            QNetworkReply *createRequest(Operation op, const QNetworkRequest &req, QIODevice *body) override
+            {
+                urls.append(req.url());
+                const bool post = op == PostOperation && body;
+                if (post)
+                    sessionBody = body->readAll();
+                const QByteArray json = post ? "{\"session\":\"local-test\",\"expiry\":\"4200000000\"}"
+                                             : "{\"copyright\":\"Test attribution\"}";
+                const QUrl data("data:application/json;base64," + json.toBase64());
+                return QNetworkAccessManager::createRequest(GetOperation, QNetworkRequest(data), nullptr);
+            }
+        } stub;
+        ExtendedMap map;
+        map.setSize({256,256});
+        map.setCenter({60,30});
+        map.setZoomLevel(10);
+        DemoProvider provider(&stub);
+        qputenv("GOOGLE_MAP_TILES_API_KEY", "demo-only");
+        provider.select(1, &map);
+        qunsetenv("GOOGLE_MAP_TILES_API_KEY");
+        QTRY_COMPARE(provider.attribution(), "Test attribution");
+        QCOMPARE(stub.urls.size(), 2);
+        QCOMPARE(stub.urls[0].host(), "tile.googleapis.com");
+        QCOMPARE(stub.urls[0].path(), "/v1/createSession");
+        QVERIFY(stub.sessionBody.contains("roadmap"));
+        QVERIFY(stub.urls[1].path().endsWith("/viewport"));
+        const QUrlQuery viewport(stub.urls[1]);
+        QCOMPARE(viewport.queryItemValue("zoom"), "10");
+        QVERIFY(viewport.queryItemValue("north").toDouble() > 60);
+        QVERIFY(viewport.queryItemValue("south").toDouble() < 60);
+        const auto tile = provider.tileUrl(10,597,297);
+        QCOMPARE(tile.path(), "/v1/2dtiles/10/597/297");
+        QCOMPARE(QUrlQuery(tile).queryItemValue("session"), "local-test");
+        QVERIFY(!provider.diskCacheEnabled && !provider.memoryCacheEnabled);
+        map.pan(30,0);
+        QTRY_COMPARE(stub.urls.size(), 3);
+        provider.select(0, &map);
+        QVERIFY(provider.urlTemplate().isEmpty());
+    }
+
+    void capabilities()
+    {
+        const QString path = QFINDTESTDATA("Capabilities.xml");
+        const QDir dir = QFileInfo(path).dir();
+        WmtsTileSource source;
+        QSignalSpy loaded(&source, &WmtsTileSource::capabilitiesLoaded);
+        QSignalSpy errors(&source, &WmtsTileSource::capabilitiesError);
+        source.loadCapabilities(QUrl::fromLocalFile(path));
+        QTRY_VERIFY(!loaded.isEmpty() || !errors.isEmpty());
+        QVERIFY(errors.isEmpty());
+        QCOMPARE(source.layer, "world");
+        QCOMPARE(source.matrixSet, "geo");
+        QCOMPARE(source.crs, "EPSG:4326");
+        QVERIFY(source.matrix(0));
+        QCOMPARE(source.matrix(0)->origin, QPointF(-180,90));
+        QVERIFY(std::abs(source.matrix(0)->resolutionX - 180./256) < 1e-8);
+        QCOMPARE(source.tileUrl(0,1,0).toLocalFile(), dir.filePath("tiles/start/0/1.png"));
+        QString error;
+        QVERIFY(!source.applyCapabilities("<invalid/>", {}, &error));
+        QCOMPARE(source.matrixSet, "geo");
+    }
+
+    void parentFallback_data()
+    {
+        QTest::addColumn<double>("tilt");
+        QTest::newRow("flat") << 0.;
+        QTest::newRow("perspective") << 20.;
+    }
+
+    void parentFallback()
+    {
+        QFETCH(double, tilt);
+        class Delayed : public XyzTileSource {
+        public:
+            Generator generator() const override {
+                return [](int z, int, int) {
+                    if (z)
+                        QThread::msleep(350);
+                    QImage image(256,256,QImage::Format_RGB32);
+                    image.fill(z ? Qt::blue : Qt::red);
+                    return image;
+                };
+            }
+        } source;
+        QQuickWindow window;
+        window.resize(80, 80);
+        ExtendedMap map(window.contentItem());
+        map.setSize(window.size());
+        map.setCenter({50,70});
+        map.setTilt(tilt);
+        map.setZoomLevel(0);
+        map.setSource(&source);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        QTRY_COMPARE(window.grabWindow().pixelColor(40,40), QColor(Qt::red));
+        map.setZoomLevel(1);
+        QTest::qWait(50);
+        QCOMPARE(window.grabWindow().pixelColor(40,40), QColor(Qt::red));
+        QTRY_COMPARE(window.grabWindow().pixelColor(40,40), QColor(Qt::blue));
+        QVERIFY(map.baseLayer()->tileCount() >= 1);
+    }
+
+    void onlineConfiguration()
+    {
+        DemoProvider provider;
+        ExtendedMap map;
+        qputenv("YANDEX_TILES_API_KEY", "demo-only");
+        provider.select(2, &map);
+        const auto tile = provider.tileUrl(10,597,298);
+        QCOMPARE(tile.host(), "tiles.api-maps.yandex.ru");
+        QCOMPARE(QUrlQuery(tile).queryItemValue("projection"), "wgs84_mercator");
+        QCOMPARE(provider.projection(), XyzTileSource::EllipsoidalMercator);
+        QVERIFY(!provider.diskCacheEnabled && !provider.memoryCacheEnabled);
+        provider.select(3, &map);
+        QCOMPARE(QUrlQuery(provider.tileUrl(0,0,0)).queryItemValue("projection"), "web_mercator");
+        qunsetenv("YANDEX_TILES_API_KEY");
+        qunsetenv("GOOGLE_MAP_TILES_API_KEY");
+        provider.select(1, &map);
+        QVERIFY(provider.status().contains("GOOGLE_MAP_TILES_API_KEY"));
+        QVERIFY(provider.urlTemplate().isEmpty());
+    }
+
     void meshCoverage()
     {
         const double half = *Mercator(Mercator::Model::Web).horizontalPeriod() / 2;
@@ -417,6 +546,7 @@ private slots:
 
     void interaction()
     {
+        qmlRegisterType<DemoProvider>("MapDemo", 1, 0, "DemoProvider");
         ReliefSource web, ell;
         ell.setProjection(XyzTileSource::EllipsoidalMercator);
         ReliefSource contours(true);
@@ -430,34 +560,69 @@ private slots:
         QVERIFY(!engine.rootObjects().isEmpty());
         auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
         QVERIFY(window && QTest::qWaitForWindowExposed(window));
-        auto *a = window->findChild<ExtendedMap *>("sphere");
-        auto *b = window->findChild<ExtendedMap *>("ellipsoid");
-        QVERIFY(a && b);
-        QCOMPARE(a->center(), QGeoCoordinate(60, 30));
-        for (auto *map : {a, b}) {
-            const auto center = map->mapToScene(map->boundingRect().center()).toPoint();
-            QTRY_COMPARE(window->grabWindow().pixelColor(center), QColor("#d64a2f"));
-        }
-        QCOMPARE(window->grabWindow().pixelColor(5, 5), QColor("#f6f7f3"));
+        QCOMPARE(window->findChildren<ExtendedMap *>().size(), 1);
+        auto *map = window->findChild<ExtendedMap *>("map");
+        QVERIFY(map);
+        auto *a = map->findChild<RasterTileLayer *>("rasterA");
+        auto *b = map->findChild<RasterTileLayer *>("rasterB");
+        auto *fadeA = window->findChild<QQuickItem *>("fadeA");
+        auto *fadeB = window->findChild<QQuickItem *>("fadeB");
+        auto *swap = window->findChild<QQuickItem *>("swap");
+        QVERIFY(a && b && fadeA && fadeB && swap);
+        QVERIFY(a->z() < b->z());
+        QCOMPARE(map->center(), QGeoCoordinate(60, 30));
+        const auto center = map->mapToScene(map->boundingRect().center()).toPoint();
+        QTRY_COMPARE(window->grabWindow().pixelColor(center), QColor("#d64a2f"));
+        QCOMPARE(a->opacity(), 1.);
+        QCOMPARE(b->opacity(), .5);
+        // Wait for both images, then prove stacking by sampling the same map pixel.
+        const auto pixel = [&] { return window->grabWindow().pixelColor(center + QPoint(40, 35)); };
+        fadeB->setProperty("value", 0.);
+        QTRY_VERIFY(!b->isVisible());
+        const auto lower = pixel();
+        fadeB->setProperty("value", 1.);
+        QTRY_VERIFY(pixel() != lower);
+        const auto upper = pixel();
+        QTest::mouseClick(window, Qt::LeftButton, {}, swap->mapToScene(swap->boundingRect().center()).toPoint());
+        QTRY_VERIFY(a->z() > b->z());
+        QTRY_COMPARE(pixel(), lower);
+        const QPoint handle = fadeA->mapToScene({fadeA->width()/2, 34}).toPoint();
+        QTest::mouseClick(window, Qt::LeftButton, {}, handle);
+        QTRY_VERIFY(std::abs(a->opacity() - .5) < .02);
+        QCOMPARE(b->opacity(), 1.);
+        QTRY_VERIFY(pixel() != upper && pixel() != lower);
+        fadeA->setProperty("value", 0.);
+        QTRY_COMPARE(pixel(), upper);
+        fadeA->setProperty("value", 1.);
+        auto *lines = window->findChild<QQuickItem *>("fadeLines");
+        QVERIFY(lines && lines->setProperty("value", .25));
+        QCOMPARE(map->findChild<RasterTileLayer *>("contourLayer")->opacity(), .25);
+        auto *selector = window->findChild<QQuickItem *>("providerB");
+        QVERIFY(selector);
+        qunsetenv("GOOGLE_MAP_TILES_API_KEY");
+        selector->setProperty("currentIndex", 1);
+        QVERIFY(QMetaObject::invokeMethod(selector, "activated", Q_ARG(int, 1)));
+        auto *online = qobject_cast<DemoProvider *>(b->source());
+        QVERIFY(online && online->status().contains("GOOGLE_MAP_TILES_API_KEY"));
+        selector->setProperty("currentIndex", 0);
+        QVERIFY(QMetaObject::invokeMethod(selector, "activated", Q_ARG(int, 0)));
+        QCOMPARE(b->source(), &ell);
         const QPoint start(300, 240);
         QTest::mousePress(window, Qt::LeftButton, {}, start);
         QTest::mouseMove(window, start + QPoint(40, 20));
         QTest::mouseRelease(window, Qt::LeftButton, {}, start + QPoint(40, 20));
-        QVERIFY(a->center().longitude() < 30);
-        QCOMPARE(a->center(), b->center());
+        QVERIFY(map->center().longitude() < 30);
         const QPointF local(145, 196);
-        const auto anchor = b->toCoordinate(local);
-        const auto pos = b->mapToScene(local);
+        const auto anchor = map->toCoordinate(local);
+        const auto pos = map->mapToScene(local);
         QWheelEvent wheel(pos, window->mapToGlobal(pos), {}, {0, 60}, Qt::NoButton,
                           Qt::NoModifier, Qt::NoScrollPhase, false);
         QCoreApplication::sendEvent(window, &wheel);
-        QCOMPARE(b->zoomLevel(), 10.5);
-        QCOMPARE(a->zoomLevel(), b->zoomLevel());
-        QCOMPARE(a->center(), b->center());
-        QVERIFY((b->fromCoordinate(anchor) - local).manhattanLength() < 1e-6);
+        QCOMPARE(map->zoomLevel(), 10.5);
+        QVERIFY((map->fromCoordinate(anchor) - local).manhattanLength() < 1e-6);
         QVERIFY(QMetaObject::invokeMethod(window, "resetView"));
-        QCOMPARE(a->center(), QGeoCoordinate(60, 30));
-        QCOMPARE(b->zoomLevel(), 10.);
+        QCOMPARE(map->center(), QGeoCoordinate(60, 30));
+        QCOMPARE(map->zoomLevel(), 10.);
     }
 
     void httpTiles()
@@ -478,7 +643,7 @@ private slots:
                 QBuffer body;
                 body.open(QIODevice::WriteOnly);
                 image.save(&body, "PNG");
-                socket->write("HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nConnection: close\r\n\r\n");
+                socket->write("HTTP/1.1 200 OK\r\nCache-Control: public, max-age=600\r\nContent-Type: image/png\r\nConnection: close\r\n\r\n");
                 socket->write(body.data());
                 socket->disconnectFromHost();
             });
@@ -491,6 +656,7 @@ private slots:
         map.setZoomLevel(0);
         const QString base = QString("http://127.0.0.1:%1/").arg(server.serverPort());
         XyzTileSource source;
+        source.diskCacheEnabled = true;
         source.setUrlTemplate(base + "a/{z}/{x}/{y}.png");
         map.setSource(&source);
         window.show();
@@ -502,6 +668,10 @@ private slots:
         source.setUrlTemplate(base + "b/{z}/{x}/{y}.png");
         QTRY_COMPARE(window.grabWindow().pixelColor(200, 100), QColor(Qt::blue));
         QCOMPARE(paths.size(), 2);
+        source.setUrlTemplate(base + "a/{z}/{x}/{y}.png");
+        QTRY_COMPARE(window.grabWindow().pixelColor(200, 100), QColor(Qt::red));
+        QCOMPARE(paths.size(), 2);
+        source.setUrlTemplate(base + "b/{z}/{x}/{y}.png");
         map.setSize({40, 40});
         map.setCenter({60, 30});
         map.setZoomLevel(10);

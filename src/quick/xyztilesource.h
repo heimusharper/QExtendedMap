@@ -10,12 +10,18 @@ namespace qem {
 class XyzTileSource : public QObject {
     Q_OBJECT
     QML_ELEMENT
+    Q_PROPERTY(bool diskCacheEnabled MEMBER diskCacheEnabled NOTIFY changed)
+    Q_PROPERTY(bool memoryCacheEnabled MEMBER memoryCacheEnabled NOTIFY changed)
+    Q_PROPERTY(bool parentFallback MEMBER parentFallback NOTIFY changed)
     Q_PROPERTY(QString urlTemplate READ urlTemplate WRITE setUrlTemplate NOTIFY changed)
     Q_PROPERTY(Projection projection READ projection WRITE setProjection NOTIFY changed)
     Q_PROPERTY(int maximumZoomLevel READ maximumZoomLevel WRITE setMaximumZoomLevel NOTIFY changed)
 public:
     enum Projection { WebMercator, EllipsoidalMercator };
     Q_ENUM(Projection)
+    bool diskCacheEnabled = false;
+    bool memoryCacheEnabled = true;
+    bool parentFallback = true;
     using Generator = std::function<QImage(int, int, int)>;
     using QObject::QObject;
     QString urlTemplate() const { return pattern; }

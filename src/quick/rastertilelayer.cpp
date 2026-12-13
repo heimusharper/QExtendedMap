@@ -5,6 +5,10 @@
 #include "tilesources.h"
 #include <utility>
 #include <QCache>
+#include <QCoreApplication>
+#include <QElapsedTimer>
+#include <QNetworkDiskCache>
+#include <QStandardPaths>
 #include <QFutureWatcher>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
@@ -17,11 +21,36 @@
 
 namespace qem {
 
+// All opt-in HTTP sources use one disk cache in the GUI thread.
+static QNetworkAccessManager *diskNetwork()
+{
+    auto *manager = qApp->findChild<QNetworkAccessManager *>("qemDiskNetwork", Qt::FindDirectChildrenOnly);
+    if (!manager) {
+        manager = new QNetworkAccessManager(qApp);
+        manager->setObjectName("qemDiskNetwork");
+        auto *cache = new QNetworkDiskCache(manager);
+        cache->setCacheDirectory(QStandardPaths::writableLocation(QStandardPaths::CacheLocation)
+                                 + "/qem-tiles");
+        cache->setMaximumCacheSize(128LL * 1024 * 1024);
+        manager->setCache(cache);
+    }
+    return manager;
+}
+
 // One loader per source revision. Destroying it disconnects all stale callbacks.
 class TileLoader : public QObject {
 public:
     explicit TileLoader(RasterTileLayer *item) : QObject(item), map(item) {}
     QHash<QString, QImage> images;
+
+    QHash<QString, QImage> previews;
+
+    QHash<QString, QImage> snapshot() const
+    {
+        auto result = previews;
+        result.insert(images);
+        return result;
+    }
 
     void select(const QList<Request> &requests, std::function<void()> complete = {})
     {
@@ -32,13 +61,31 @@ public:
             if (wanted.contains(r.key))
                 continue;
             wanted.insert(r.key);
-            if (images.contains(r.key) || active.contains(r.key))
+            if (images.contains(r.key))
                 continue;
-            if (auto *image = cache.object(r.key))
+            if (auto *image = cache.object(r.key)) {
                 images.insert(r.key, *image);
-            else
+                continue;
+            }
+            if (!active.contains(r.key))
                 pending.append(r);
+            // Crop only a previously loaded ancestor; never request extra tiles.
+            auto *source = map->source();
+            auto *wmts = qobject_cast<WmtsTileSource *>(source);
+            if (!source->parentFallback || (wmts && !wmts->matrices.isEmpty()))
+                continue;
+            for (int d = 1; d <= qMin(3, r.z); ++d) {
+                const auto key = QStringLiteral("%1/%2/%3").arg(r.z-d).arg(r.x >> d).arg(r.y >> d);
+                if (auto *parent = cache.object(key)) {
+                    const int w = parent->width() >> d, h = parent->height() >> d;
+                    const int mask = (1 << d) - 1;
+                    if (w && h)
+                        previews.insert(r.key, parent->copy((r.x & mask)*w, (r.y & mask)*h, w, h));
+                    break;
+                }
+            }
         }
+        previews.removeIf([this](auto it) { return !wanted.contains(it.key()); });
         images.removeIf([this](auto it) { return !wanted.contains(it.key()); });
         pump();
     }
@@ -59,11 +106,13 @@ private:
                 images.insert(r.key, image);
                 map->update();
             }
-            cache.insert(r.key, new QImage(image), int(image.sizeInBytes() / 1024 + 1));
+            previews.remove(r.key);
+            if (map->source()->memoryCacheEnabled)
+                cache.insert(r.key, new QImage(image), int(image.sizeInBytes() / 1024 + 1));
         }
         pump();
         if (image.isNull() && wanted.contains(r.key))
-            emit map->tileError(map->source()->tileUrl(r.z, r.x, r.y),
+            emit map->tileError(map->source()->tileUrl(r.z, r.x, r.y).adjusted(QUrl::RemoveQuery | QUrl::RemoveUserInfo),
                                 error.isEmpty() ? QStringLiteral("Invalid tile image") : error);
     }
 
@@ -90,11 +139,15 @@ private:
             }
             QNetworkRequest req(map->source()->tileUrl(r.z, r.x, r.y));
             req.setTransferTimeout(15000);
-            auto *reply = network.get(req);
+            auto *manager = map->source()->diskCacheEnabled ? diskNetwork() : &network;
+            auto *reply = manager->get(req);
+            reply->setParent(this);
             connect(reply, &QNetworkReply::finished, this, [this, reply, r] {
                 reply->deleteLater();
                 if (reply->error() != QNetworkReply::NoError)
-                    finish(r, {}, reply->errorString());
+                    finish(r, {}, QStringLiteral("HTTP %1 / Qt %2")
+                        .arg(reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt())
+                        .arg(int(reply->error())));
                 else
                     decode(r, reply->readAll());
             });
@@ -151,6 +204,15 @@ void RasterTileLayer::setSource(XyzTileSource *value)
     emit sourceChanged();
 }
 
+void RasterTileLayer::statistics(int tiles, double ms)
+{
+    if (count != tiles || elapsed != ms) {
+        count = tiles;
+        elapsed = ms;
+        emit statisticsChanged();
+    }
+}
+
 void RasterTileLayer::resetSource()
 {
     if (cancelled)
@@ -182,12 +244,15 @@ void RasterTileLayer::rememberView()
 void RasterTileLayer::warp(const WarpInput &input)
 {
     cancelled = std::make_shared<std::atomic_bool>(false);
+    QElapsedTimer timer;
+    timer.start();
     auto *watcher = new QFutureWatcher<WarpPlan>(this);
-    connect(watcher, &QFutureWatcher<WarpPlan>::finished, this, [this, watcher, stop = cancelled] {
+    connect(watcher, &QFutureWatcher<WarpPlan>::finished, this, [this, watcher, timer, stop = cancelled] {
         watcher->deleteLater();
         if (*stop)
             return;
         const auto plan = watcher->result();
+        statistics(plan.requests.size(), timer.nsecsElapsed() / 1e6);
         if (!plan.error.isEmpty()) {
             emit tileError({}, plan.error);
             return;
@@ -198,17 +263,19 @@ void RasterTileLayer::warp(const WarpInput &input)
             placements.clear();
             rememberView();
             loader->select(plan.requests);
-            meshImages = loader->images;
+            meshImages = loader->snapshot();
             update();
             return;
         }
-        loader->select(plan.requests, [this, plan, stop] {
+        auto completed = std::make_shared<bool>(false);
+        auto draw = [this, plan, stop, completed](bool finalFrame) {
             if (*stop)
                 return;
+            *completed = finalFrame;
             auto *result = new QFutureWatcher<QImage>(this);
-            connect(result, &QFutureWatcher<QImage>::finished, this, [this, result, stop] {
+            connect(result, &QFutureWatcher<QImage>::finished, this, [this, result, stop, completed, finalFrame] {
                 result->deleteLater();
-                if (*stop)
+                if (*stop || (!finalFrame && *completed))
                     return;
                 auto *map = qobject_cast<ExtendedMap *>(parentItem());
                 if (!map || map->size().isEmpty())
@@ -218,10 +285,13 @@ void RasterTileLayer::warp(const WarpInput &input)
                 placements = {{QString(), boundingRect(), 0, 1}};
                 update();
             });
-            result->setFuture(QtConcurrent::run([plan, images = loader->images] {
+            result->setFuture(QtConcurrent::run([plan, images = loader->snapshot()] {
                 return plan.render(images);
             }));
-        });
+        };
+        loader->select(plan.requests, [draw] { draw(true); });
+        if (!*completed && !loader->previews.isEmpty())
+            draw(false);
     });
     watcher->setFuture(QtConcurrent::run([input, stop = cancelled] {
         return WarpPlan::build(input, *stop);
@@ -232,6 +302,8 @@ void RasterTileLayer::updatePolish()
 {
     if (cancelled)
         *cancelled = true;
+    QElapsedTimer timer;
+    timer.start();
     placements.clear();
     preview.reset();
     update();
@@ -240,6 +312,7 @@ void RasterTileLayer::updatePolish()
         (tiles->urlTemplate().isEmpty() && !tiles->generator())) {
         mesh.reset();
         meshImages.clear();
+        statistics(0, 0);
         if (loader)
             loader->select({});
         return;
@@ -253,7 +326,7 @@ void RasterTileLayer::updatePolish()
     const bool customGrid = wmts && (!wmts->matrices.isEmpty() || !wmts->crs.isEmpty());
     if (map->bearing() != 0 || map->tilt() != 0 || !map->crs().isEmpty() || customGrid) {
         if (mesh && !loader->images.isEmpty())
-            meshImages = loader->images;
+            meshImages = loader->snapshot();
         loader->select({});
         const double world = *Mercator(Mercator::Model::Web).horizontalPeriod();
         const int dimension = 1 << z;
@@ -369,6 +442,7 @@ void RasterTileLayer::updatePolish()
         }
     }
     loader->select(requests);
+    statistics(requests.size(), timer.nsecsElapsed() / 1e6);
 }
 
 // All strips and repeated world copies of a tile share one GPU texture.
@@ -415,8 +489,14 @@ QSGNode *RasterTileLayer::updatePaintNode(QSGNode *old, UpdatePaintNodeData *)
                     continue;
                 root->textures.insert(id, texture);
             }
-            if (root->batches.contains(key))
+            if (auto *existing = root->batches.value(key)) {
+                auto *material = static_cast<QSGTextureMaterial *>(existing->material());
+                if (material->texture() != texture) {
+                    material->setTexture(texture);
+                    existing->markDirty(QSGNode::DirtyMaterial);
+                }
                 continue;
+            }
             const auto &vertices = mesh->triangles.at(i);
             auto *geometry = new QSGGeometry(QSGGeometry::defaultAttributes_TexturedPoint2D(),
                                              int(vertices.size()));
@@ -437,7 +517,9 @@ QSGNode *RasterTileLayer::updatePaintNode(QSGNode *old, UpdatePaintNodeData *)
         }
     }
     for (const auto &p : placements) {
-        const auto image = p.key.isEmpty() ? frame : loader->images.value(p.key);
+        auto image = p.key.isEmpty() ? frame : loader->images.value(p.key);
+        if (image.isNull() && !p.key.isEmpty())
+            image = loader->previews.value(p.key);
         if (image.isNull())
             continue;
         const auto key = image.cacheKey();

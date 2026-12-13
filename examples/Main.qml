@@ -1,35 +1,66 @@
 import QtQuick
+import QtQuick.Controls.Basic
 import QtPositioning
 import QExtendedMap
+import MapDemo 1.0
 
 Window {
     id: root
-    width: 1120
-    height: 680
-    minimumWidth: 1040
-    minimumHeight: 420
+    width: 1180; height: 780
+    minimumWidth: 970; minimumHeight: 710
     visible: true
     color: "#f6f7f3"
-    title: "QExtendedMap · Сравнение проекций"
+    title: "QExtendedMap · Слои карты"
     readonly property var reference: QtPositioning.coordinate(60, 30)
-    property var location: reference
-    property real level: 10
-    property real headingAngle: 0
-    property real pitch: 0
-
-    function perspectiveView() {
-        headingAngle = 26
-        pitch = 42
-    }
     property bool overlays: true
+    property bool swapped: false
+    property bool diagnostics: false
     property bool utm: false
-    property real contourOpacity: 0.62
-
+    property int frames: 0
+    property int fps: 0
+    onFrameSwapped: { if (diagnostics) frames++ }
+    Timer {
+        interval: 1000; repeat: true; running: root.diagnostics
+        onTriggered: { root.fps = root.frames; root.frames = 0 }
+    }
+    function perspectiveView() { map.bearing = 26; map.tilt = 42 }
     function resetView() {
-        location = reference
-        level = 10
-        headingAngle = 0
-        pitch = 0
+        map.center = reference
+        map.zoomLevel = 10
+        map.bearing = 0
+        map.tilt = 0
+    }
+    component Fade: Item {
+        id: fade
+        required property string title
+        property alias value: handle.value
+        height: 55
+        Text {
+            text: fade.title
+            color: "#284d50"; font.pixelSize: 13; font.bold: true
+        }
+        Text {
+            anchors.right: parent.right
+            text: Math.round(fade.value * 100) + "%"
+            color: "#2b655e"; font.pixelSize: 13
+        }
+        Slider {
+            id: handle
+            y: 17; width: parent.width; height: 34; from: 0; to: 1
+            stepSize: 0.01; value: 1; padding: 0
+            Accessible.name: fade.title
+            background: Rectangle {
+                y: (handle.height-height)/2
+                height: 5; radius: 3; color: "#d1dedb"
+                Rectangle { width: handle.visualPosition * parent.width; height: 5; radius: 3; color: "#246864" }
+            }
+            handle: Rectangle {
+                x: handle.visualPosition * (handle.width-width)
+                y: (handle.height-height)/2
+                width: 16; height: 16; radius: 8
+                color: handle.pressed ? "#338576" : "#163f41"
+            }
+        }
     }
 
     component Action: Rectangle {
@@ -41,43 +72,6 @@ Window {
         color: mouse.containsMouse ? "#28675e" : "#163f41"
         Text { id: text; anchors.centerIn: parent; text: parent.label; color: "white"; font.pixelSize: 15 }
         MouseArea { id: mouse; anchors.fill: parent; hoverEnabled: true; onClicked: parent.triggered() }
-    }
-
-    Text {
-        x: 24; y: 17
-        text: "QExtendedMap"
-        font.pixelSize: 24; font.bold: true; color: "#173d40"
-    }
-    Text {
-        x: 24; y: 51
-        text: "ПКМ   ·   поворот и наклон"
-        font.pixelSize: 13; color: "#47656a"
-    }
-    Row {
-        anchors.right: parent.right; anchors.rightMargin: 24; y: 23; spacing: 8
-        Action {
-            label: root.pitch || root.headingAngle ? "Вид сверху" : "Перспектива"
-            onTriggered: {
-                if (root.pitch || root.headingAngle) {
-                    root.pitch = 0
-                    root.headingAngle = 0
-                } else root.perspectiveView()
-            }
-        }
-        Action {
-            visible: projAvailable
-            label: root.utm ? "Вернуть 3395" : "UTM 36N"
-            onTriggered: root.utm = !root.utm
-        }
-        Action {
-            label: root.overlays ? "Скрыть объекты" : "Показать объекты"
-            onTriggered: root.overlays = !root.overlays
-        }
-        Action { label: "−"; onTriggered: root.level = Math.max(0, root.level - 1) }
-        Text { width: 72; height: 36; text: "z  " + root.level.toFixed(2); color: "#173d40"
-               horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-        Action { label: "+"; onTriggered: root.level = Math.min(19, root.level + 1) }
-        Action { label: "К точке 60°, 30°"; onTriggered: root.resetView() }
     }
 
     component Waypoint: MapQuickItem {
@@ -96,42 +90,187 @@ Window {
         id: waypoint
     }
 
-    component Panel: Rectangle {
-        id: panel
-        required property string heading
-        required property XyzTileSource provider
-        width: (root.width - 60) / 2
-        height: root.height - 146
+    component Selector: ComboBox {
+        height: 38
+        font.pixelSize: 14
+        leftPadding: 12; rightPadding: 28
+        background: Rectangle {
+            radius: 7; color: parent.hovered ? "#e5f1ed" : "#ffffff"
+            border.color: parent.activeFocus ? "#28675e" : "#b3c9c4"
+        }
+        contentItem: Text {
+            text: parent.displayText; font: parent.font; color: "#173d40"
+            verticalAlignment: Text.AlignVCenter
+        }
+        indicator: Text {
+            text: "⌄"; font.pixelSize: 20; color: "#28675e"
+            x: parent.width - 24; y: 2
+        }
+    }
+
+    component LayerControl: Rectangle {
+        id: control
+        required property string letter
+        required property string demoName
+        required property XyzTileSource demoSource
+        required property bool above
+        property alias strength: fade.value
+        property alias mode: provider.currentIndex
+        property string problem: ""
+        readonly property string copyright: online.copyright
+        readonly property bool yandex: (mode === 2 || mode === 3) && online.urlTemplate !== "" && strength > 0
+        readonly property XyzTileSource selected: mode === 0 ? demoSource : online
+        function failed(message) {
+            problem = message
+            timeout.restart()
+        }
+        Timer { id: timeout; interval: 5000; onTriggered: control.problem = "" }
+        DemoProvider { id: online }
+        height: 166
+        color: "#ffffff"; radius: 12
+        border.color: "#dce5df"
+        Text {
+            x: 14; y: 12
+            text: "Слой " + control.letter
+            font.pixelSize: 16; font.bold: true; color: "#173d40"
+        }
+        Text {
+            anchors.right: parent.right; anchors.rightMargin: 14; y: 14
+            text: control.above ? "Верхний" : "Нижний"
+            font.pixelSize: 13; color: "#47656a"
+        }
+        Selector {
+            id: provider
+            x: 14; y: 42; width: parent.width - 28
+            objectName: "provider" + control.letter
+            model: [control.demoName, "Google Maps", "Яндекс · эллипсоид", "Яндекс · сфера", "Свой XYZ"]
+            onActivated: {
+                control.problem = ""
+                online.select(currentIndex, map)
+            }
+        }
+        Fade {
+            id: fade
+            objectName: "fade" + control.letter
+            x: 14; y: 91; width: parent.width - 28
+            title: "Непрозрачность"
+        }
+        Text {
+            x: 14; y: 142; width: parent.width - 28
+            text: online.status || control.problem ||
+                  (control.selected.projection === XyzTileSource.WebMercator ? "EPSG:3857" : "EPSG:3395")
+            color: online.status || control.problem ? "#993f27" : "#54716a"
+            font.pixelSize: 12; minimumPixelSize: 10; fontSizeMode: Text.HorizontalFit
+        }
+    }
+
+    Text {
+        x: 24; y: 16; text: "QExtendedMap"
+        font.pixelSize: 24; font.bold: true; color: "#173d40"
+    }
+    Text {
+        x: 24; y: 49; text: "ПКМ   ·   поворот и наклон"
+        font.pixelSize: 13; color: "#47656a"
+    }
+    Row {
+        anchors.right: parent.right; anchors.rightMargin: 24; y: 22; spacing: 9
+        Action {
+            label: map.tilt || map.bearing ? "Вид сверху" : "Перспектива"
+            onTriggered: {
+                if (map.tilt || map.bearing) { map.tilt = 0; map.bearing = 0 }
+                else root.perspectiveView()
+            }
+        }
+        Action { label: "−"; onTriggered: map.zoomLevel = Math.max(0, map.zoomLevel - 1) }
+        Text { width: 72; height: 36; text: "z  " + map.zoomLevel.toFixed(2); color: "#173d40"
+               horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+        Action { label: "+"; onTriggered: map.zoomLevel = Math.min(19, map.zoomLevel + 1) }
+        Action { label: "К точке 60°, 30°"; onTriggered: root.resetView() }
+        Action { label: root.diagnostics ? "Скрыть статистику" : "Диагностика"
+                 onTriggered: root.diagnostics = !root.diagnostics }
+    }
+
+    Item {
+        id: sidebar
+        width: 306
+        anchors.right: parent.right; anchors.rightMargin: 24
+        y: 84; height: parent.height - 105
+        Text {
+            text: "Слои"; font.pixelSize: 21; font.bold: true; color: "#173d40"
+            y: 4
+        }
+        Action {
+            objectName: "swap"
+            anchors.right: parent.right
+            label: "⇅  Поменять местами"
+            onTriggered: root.swapped = !root.swapped
+        }
+        LayerControl {
+            id: layerA; letter: "A"; width: parent.width; above: root.swapped
+            y: above ? 49 : 226
+            demoSource: webSource; demoName: "Демо · рельеф"; strength: 1
+        }
+        LayerControl {
+            id: layerB; letter: "B"; width: parent.width; above: !root.swapped
+            y: above ? 49 : 226
+            demoSource: ellipsoidSource; demoName: "Демо · высоты"; strength: 0.5
+        }
+        Fade { id: isolines; objectName: "fadeLines"; y: 412; title: "Изолинии"; width: parent.width; value: 0.62 }
+        Fade { id: objects; objectName: "fadeObjects"; y: 469; title: "Объекты"; width: parent.width }
+        Text {
+            y: 536; text: "Проекция карты"
+            font.pixelSize: 14; font.bold: true; color: "#173d40"
+        }
+        Selector {
+            id: target
+            y: 560; width: parent.width
+            model: projAvailable ? ["EPSG:3857 · сфера", "EPSG:3395 · эллипсоид", "EPSG:32636 · UTM 36N"]
+                                 : ["EPSG:3857 · сфера", "EPSG:3395 · эллипсоид"]
+            currentIndex: root.utm && projAvailable ? 2 : 0
+        }
+        Text {
+            y: 618; visible: parent.height > 648
+            text: "Изолинии и объекты — тестовые данные."
+            font.pixelSize: 13; color: "#47656a"
+        }
+    }
+
+    Rectangle {
+        id: canvas
+        x: 24; y: 84; width: sidebar.x - 46; height: root.height - 142
         color: "#dce6e5"
         ExtendedMap {
-            id: map
-            objectName: panel.provider === webSource ? "sphere" : "ellipsoid"
+            id: map; objectName: "map"
             anchors.fill: parent
-            source: panel.provider
-            crs: root.utm && panel.provider === ellipsoidSource ? "EPSG:32636" : ""
+            projection: target.currentIndex === 1 ? XyzTileSource.EllipsoidalMercator : XyzTileSource.WebMercator
+            crs: target.currentIndex === 2 ? "EPSG:32636" : ""
             baseResolution: 78271.516964
-            center: root.location
-            zoomLevel: root.level
-            bearing: root.headingAngle
-            tilt: root.pitch
-            onBearingChanged: root.headingAngle = bearing
-            onTiltChanged: root.pitch = tilt
-            onCenterChanged: {
-                if (center !== root.location)
-                    root.location = QtPositioning.coordinate(Math.max(-85.0511287798066,
-                        Math.min(85.0511287798066, center.latitude)), center.longitude)
+            center: root.reference
+            zoomLevel: 10
+            onZoomLevelChanged: if (zoomLevel > 19) zoomLevel = 19
+            RasterTileLayer {
+                objectName: "rasterA"; id: rasterA
+                source: layerA.selected; opacity: layerA.strength
+                visible: opacity > 0; z: layerA.above ? -2 : -3
+                onTileError: (url, message) => layerA.failed(message)
             }
-            onZoomLevelChanged: root.level = zoomLevel
-
+            RasterTileLayer {
+                objectName: "rasterB"; id: rasterB
+                source: layerB.selected; opacity: layerB.strength
+                visible: opacity > 0; z: layerB.above ? -2 : -3
+                onTileError: (url, message) => layerB.failed(message)
+            }
             readonly property var start: QtPositioning.coordinate(59.916, 29.76)
             readonly property var finish: QtPositioning.coordinate(60.075, 30.195)
             RasterTileLayer {
+                id: contours
                 objectName: "contourLayer"
                 source: contourSource
-                opacity: root.contourOpacity
+                opacity: isolines.value
                 visible: opacity > 0
             }
             MapPolygon {
+                opacity: objects.value
                 visible: root.overlays
                 path: [QtPositioning.coordinate(59.954, 30.088),
                        QtPositioning.coordinate(59.971, 30.21),
@@ -143,6 +282,7 @@ Window {
                 border.width: 2
             }
             MapCircle {
+                opacity: objects.value
                 visible: root.overlays
                 center: QtPositioning.coordinate(60.067, 29.827)
                 radius: 3900
@@ -151,6 +291,7 @@ Window {
                 border.width: 2
             }
             MapPolyline {
+                opacity: objects.value
                 visible: root.overlays
                 path: [map.start, QtPositioning.coordinate(59.947, 29.84),
                        QtPositioning.coordinate(59.944, 29.947),
@@ -161,8 +302,8 @@ Window {
                 line.width: 5
                 line.color: "#29469a"
             }
-            Waypoint { coordinate: map.start; label: "A" }
-            Waypoint { coordinate: map.finish; label: "B" }
+            Waypoint { opacity: objects.value; coordinate: map.start; label: "A" }
+            Waypoint { opacity: objects.value; coordinate: map.finish; label: "B" }
             Rectangle {
                 anchors.centerIn: parent
                 width: 30; height: 30; radius: 15
@@ -170,57 +311,42 @@ Window {
             }
         }
         Rectangle {
-            x: 14; y: 14; height: 36; width: headingText.width + 24
-            radius: 6; color: "#faffffff"
-            Text { id: headingText; anchors.centerIn: parent; text: panel.heading
-                   color: "#173d40"; font.pixelSize: 14; font.bold: true }
+            visible: root.diagnostics; x: 12; y: 12; radius: 6
+            width: stats.width + 24; height: 32; color: "#e6163f41"
+            Text {
+                id: stats; anchors.centerIn: parent; color: "white"; font.pixelSize: 13
+                text: root.fps + " FPS   ·   Тайлы A/B  " + rasterA.tileCount + " / " + rasterB.tileCount
+                      + "   ·   Сетка A/B  " + rasterA.warpMs.toFixed(2) + " / " + rasterB.warpMs.toFixed(2) + " мс"
+            }
         }
-    }
-
-    Row {
-        x: 24; y: 84; spacing: 12
-        Panel { heading: "EPSG:3857    Сфера"; provider: webSource }
-        Panel { heading: root.utm ? "EPSG:32636    UTM 36N" : "EPSG:3395    Эллипсоид"; provider: ellipsoidSource }
+        Image {
+            visible: layerA.yandex || layerB.yandex
+            anchors.bottom: parent.bottom
+            width: 88; height: 48
+            source: "qrc:/examples/yandex.png"
+            MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor
+                onClicked: Qt.openUrlExternally("https://yandex.ru/maps/") }
+        }
+        Rectangle {
+            visible: google.credit.length > 0
+            width: Math.min(parent.width - 116, google.implicitWidth + 24)
+            height: google.height + 12; color: "white"
+            anchors.bottom: parent.bottom; anchors.right: parent.right
+            Text {
+                id: google; x: 10; y: 6; width: parent.width - 20
+                property string credit: [layerA.strength > 0 ? layerA.copyright : "",
+                                         layerB.strength > 0 ? layerB.copyright : ""]
+                                         .filter((v,i,a) => v && a.indexOf(v) === i).join("  ·  ")
+                wrapMode: Text.Wrap; textFormat: Text.PlainText
+                text: "Google Maps     " + credit
+                font.pixelSize: 14; color: "#1f1f1f"
+            }
+        }
     }
     Text {
-        x: 24; y: parent.height - 40
-        text: root.location.latitude.toFixed(5) + "°    " + root.location.longitude.toFixed(5)
-              + "°       Поворот  " + Math.round(root.headingAngle) + "°     Наклон  " + Math.round(root.pitch) + "°"
+        x: 24; y: parent.height - 39
+        text: map.center.latitude.toFixed(5) + "°    " + map.center.longitude.toFixed(5)
+              + "°       Поворот  " + Math.round(map.bearing) + "°     Наклон  " + Math.round(map.tilt) + "°"
         color: "#173d40"; font.pixelSize: 14
-    }
-    Row {
-        anchors.right: parent.right
-        anchors.rightMargin: 24
-        y: parent.height - 48
-        spacing: 14
-        Text {
-            anchors.verticalCenter: parent.verticalCenter
-            text: "Изолинии · EPSG:3395"
-            color: "#173d40"; font.pixelSize: 14
-        }
-        Item {
-            id: slider
-            width: Math.min(210, root.width * 0.19); height: 34
-            Rectangle {
-                anchors.verticalCenter: parent.verticalCenter
-                width: parent.width; height: 5; radius: 2.5; color: "#d1dedb"
-                Rectangle { width: parent.width * root.contourOpacity; height: 5; radius: 2.5; color: "#246864" }
-                Rectangle {
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: 16; height: 16; radius: 8; color: "#163f41"
-                    x: parent.width * root.contourOpacity - 8
-                }
-            }
-            MouseArea {
-                anchors.fill: parent
-                onPressed: mouse => root.contourOpacity = Math.max(0, Math.min(1, mouse.x / width))
-                onPositionChanged: mouse => root.contourOpacity = Math.max(0, Math.min(1, mouse.x / width))
-            }
-        }
-        Text {
-            anchors.verticalCenter: parent.verticalCenter
-            width: 44; text: Math.round(root.contourOpacity * 100) + "%"
-            color: "#173d40"; font.pixelSize: 14
-        }
     }
 }

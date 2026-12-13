@@ -1,3 +1,4 @@
+#include "providers.h"
 #include "projprojection.h"
 #include "reliefsource.h"
 #include <QGuiApplication>
@@ -12,6 +13,7 @@ Q_IMPORT_QML_PLUGIN(QExtendedMapPlugin)
 int main(int argc, char **argv)
 {
     QGuiApplication app(argc, argv);
+    qmlRegisterType<DemoProvider>("MapDemo", 1, 0, "DemoProvider");
     ReliefSource web, ellipsoid;
     ellipsoid.setProjection(ReliefSource::EllipsoidalMercator);
     ReliefSource contours(true);
@@ -24,6 +26,8 @@ int main(int argc, char **argv)
     engine.load(QUrl("qrc:/examples/Main.qml"));
     if (engine.rootObjects().isEmpty())
         return 1;
+    if (app.arguments().contains("--diagnostics"))
+        engine.rootObjects().first()->setProperty("diagnostics", true);
     if (app.arguments().contains("--utm"))
         engine.rootObjects().first()->setProperty("utm", true);
     if (app.arguments().contains("--perspective"))

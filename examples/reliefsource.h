@@ -13,13 +13,15 @@ public:
         using qem::Mercator;
         const Mercator crs(projection() == WebMercator ? Mercator::Model::Web
                                                        : Mercator::Model::Ellipsoidal);
-        return [crs, contours = contours](int z, int x, int y) {
+        return [crs, contours = contours, heights = projection() == EllipsoidalMercator](int z, int x, int y) {
             const double pixels = std::ldexp(256., z);
             const double step = *crs.horizontalPeriod() / pixels;
             const double half = *crs.horizontalPeriod() / 2;
             QImage image(256, 256, QImage::Format_ARGB32_Premultiplied);
             const QRgb colors[] = {0xff94c6d4, 0xffafd9e2, 0xffc7e6eb, 0xfff6eccb,
                                   0xffe6ebce, 0xffd0e1bd, 0xffb5d3aa, 0xff95c3a2, 0xff71ae93};
+            const QRgb elevations[] = {0xff649ebf, 0xff8dbdd3, 0xffb7d8df, 0xfff8ebbb,
+                                       0xffe6d396, 0xffd0b179, 0xffbc8e60, 0xffaa7858, 0xff80573f};
             for (int j = 0; j < 256; ++j) {
                 auto *line = reinterpret_cast<QRgb *>(image.scanLine(j));
                 const double lat = crs.inverse({0, half - (256.*y + j + .5)*step}).latitude();
@@ -37,7 +39,7 @@ public:
                         line[i] = level > .5 && level < 8.5 && distance < thickness
                             ? 0xff20505b : 0;
                     } else {
-                        line[i] = colors[qBound(0, int(level), 8)];
+                        line[i] = (heights ? elevations : colors)[qBound(0, int(level), 8)];
                     }
                 }
             }
@@ -57,7 +59,7 @@ public:
             painter.drawLine(0, 0, 255, 0);
             painter.drawLine(0, 0, 0, 255);
             painter.setPen(QColor("#264d54"));
-            painter.drawText(10, 21, QString("%1 / %2 / %3").arg(z).arg(x).arg(y));
+            painter.drawText(10, heights ? 242 : 21, QString("%1 / %2 / %3").arg(z).arg(x).arg(y));
             painter.setRenderHint(QPainter::Antialiasing);
             painter.setPen(QPen(Qt::white, 3));
             painter.setBrush(QColor("#d64a2f"));

@@ -14,19 +14,27 @@ struct WarpPlan;
 class RasterTileLayer : public QQuickItem {
     Q_OBJECT
     QML_ELEMENT
+    Q_PROPERTY(int tileCount READ tileCount NOTIFY statisticsChanged)
+    Q_PROPERTY(double warpMs READ warpMs NOTIFY statisticsChanged)
     Q_PROPERTY(XyzTileSource *source READ source WRITE setSource NOTIFY sourceChanged)
 public:
     explicit RasterTileLayer(QQuickItem *parent = nullptr);
     ~RasterTileLayer() override;
     XyzTileSource *source() const { return tiles; }
+    int tileCount() const { return count; }
+    double warpMs() const { return elapsed; }
     void setSource(XyzTileSource *value);
 signals:
+    void statisticsChanged();
     void sourceChanged();
     void tileError(QUrl url, QString message);
 protected:
     void updatePolish() override;
     QSGNode *updatePaintNode(QSGNode *, UpdatePaintNodeData *) override;
 private:
+    int count = 0;
+    double elapsed = 0;
+    void statistics(int tiles, double ms);
     void resetSource();
     void warp(const WarpInput &input);
     std::shared_ptr<std::atomic_bool> cancelled;
