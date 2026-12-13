@@ -16,11 +16,17 @@ class ExtendedMap : public QQuickItem {
     Q_PROPERTY(QString crs READ crs WRITE setCrs NOTIFY crsChanged)
     Q_PROPERTY(double baseResolution READ baseResolution WRITE setBaseResolution NOTIFY baseResolutionChanged)
     Q_PROPERTY(QGeoCoordinate center READ center WRITE setCenter NOTIFY centerChanged)
+    Q_PROPERTY(double bearing READ bearing WRITE setBearing NOTIFY bearingChanged)
+    Q_PROPERTY(double tilt READ tilt WRITE setTilt NOTIFY tiltChanged)
     Q_PROPERTY(double zoomLevel READ zoomLevel WRITE setZoomLevel NOTIFY zoomLevelChanged)
     Q_PROPERTY(XyzTileSource* source READ source WRITE setSource NOTIFY sourceChanged)
 public:
     explicit ExtendedMap(QQuickItem *parent = nullptr);
     QGeoCoordinate center() const { return camera.center; }
+    double bearing() const { return camera.bearing; }
+    double tilt() const { return camera.tilt; }
+    void setBearing(double value);
+    void setTilt(double value);
     double zoomLevel() const { return camera.zoomLevel; }
     XyzTileSource *source() const;
     XyzTileSource::Projection mapProjection() const { return model; }
@@ -44,6 +50,8 @@ signals:
     void crsError(QString message);
     void baseResolutionChanged();
     void sourceChanged();
+    void bearingChanged();
+    void tiltChanged();
     void zoomLevelChanged();
     void centerChanged();
     void tileError(QUrl url, QString message);

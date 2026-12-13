@@ -26,6 +26,8 @@ int main(int argc, char **argv)
         return 1;
     if (app.arguments().contains("--utm"))
         engine.rootObjects().first()->setProperty("utm", true);
+    if (app.arguments().contains("--perspective"))
+        QMetaObject::invokeMethod(engine.rootObjects().first(), "perspectiveView");
     if (argc >= 3 && app.arguments().at(1) == "--snapshot") {
         auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
         QTimer::singleShot(2000, window, [window, &app] {

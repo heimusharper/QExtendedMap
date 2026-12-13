@@ -116,7 +116,17 @@ void MapShape::updatePolish()
 
     const bool wrap = map->crs().isEmpty();
     const double world = 256 * std::exp2(map->zoomLevel());
-    const auto transform = map->view();
+    const auto camera = map->view();
+    const auto transform = camera.topDown();
+    // Unwrap paths in their flat plane before applying the camera homography.
+    const auto viewport = map->boundingRect();
+    const auto corners = QPolygonF(viewport);
+    QPolygonF plane;
+    for (auto point : corners)
+        plane << transform.projectedToScreen(camera.screenToProjected(point));
+    QTransform project;
+    if (!QTransform::quadToQuad(plane, corners, project))
+        return clear();
     QPainterPath path;
     for (const auto &coordinate : coordinates) {
         const auto projected = transform.fromCoordinate(coordinate);
@@ -136,17 +146,18 @@ void MapShape::updatePolish()
     if (closed)
         path.closeSubpath();
 
-    const auto viewport = map->boundingRect();
     const double margin = std::ceil(qMax(0., pen.width) / 2) + 1;
     const auto bounds = path.boundingRect().marginsAdded(QMarginsF(margin, margin, margin, margin));
-    const auto first = wrap ? std::ceil(-bounds.right() / world) : 0;
-    const auto last = wrap ? std::floor((map->width() - bounds.left()) / world) : 0;
+    const auto first = wrap ? std::ceil((plane.boundingRect().left() - bounds.right()) / world) : 0;
+    const auto last = wrap ? std::floor((plane.boundingRect().right() - bounds.left()) / world) : 0;
     geometry.clear();
     QRectF area;
     for (double i = first; i <= last; ++i) {
-        const auto clip = viewport.intersected(bounds.translated(i * world, 0));
+        const auto projected = project.map(path.translated(i * world, 0));
+        const auto clip = viewport.intersected(projected.boundingRect().marginsAdded(
+            QMarginsF(margin, margin, margin, margin)));
         if (!clip.isEmpty()) {
-            geometry.addPath(path.translated(i * world, 0));
+            geometry.addPath(projected);
             area |= clip;
         }
     }

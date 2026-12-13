@@ -19,14 +19,15 @@ struct WarpInput {
     double baseResolution;
     int zoom;
     TileMatrix grid;
+    bool wrapX = false;
 };
 
 struct WarpPlan {
-    struct Sample { int tile = -1; float u = 0, v = 0; };
+    struct Vertex { float x, y, u, v; };
     QSize size;
     QString error;
     QList<Request> requests;
-    QList<Sample> samples;
+    QList<QList<Vertex>> triangles; // parallel to requests, three vertices per triangle
     static WarpPlan build(const WarpInput &input, const std::atomic_bool &cancelled);
     QImage render(const QHash<QString, QImage> &images) const;
 };

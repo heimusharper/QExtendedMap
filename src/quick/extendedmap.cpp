@@ -10,7 +10,7 @@ ExtendedMap::ExtendedMap(QQuickItem *parent)
       base(new RasterTileLayer(this))
 {
     setClip(true);
-    setAcceptedMouseButtons(Qt::LeftButton);
+    setAcceptedMouseButtons(Qt::LeftButton | Qt::RightButton);
     base->setZ(-1);
     connect(base, &RasterTileLayer::tileError, this, &ExtendedMap::tileError);
     connect(base, &RasterTileLayer::sourceChanged, this, [this] {
@@ -115,6 +115,32 @@ void ExtendedMap::setCenter(QGeoCoordinate value)
     emit centerChanged();
 }
 
+void ExtendedMap::setBearing(double value)
+{
+    if (!std::isfinite(value))
+        return;
+    value = std::fmod(value, 360.);
+    if (value < 0)
+        value += 360;
+    if (camera.bearing == value)
+        return;
+    camera.bearing = value;
+    emit viewChanged();
+    emit bearingChanged();
+}
+
+void ExtendedMap::setTilt(double value)
+{
+    if (!std::isfinite(value))
+        return;
+    value = qBound(0., value, 60.);
+    if (camera.tilt == value)
+        return;
+    camera.tilt = value;
+    emit viewChanged();
+    emit tiltChanged();
+}
+
 void ExtendedMap::setZoomLevel(double value)
 {
     if (!std::isfinite(value))
@@ -171,7 +197,15 @@ void ExtendedMap::mouseMoveEvent(QMouseEvent *e)
 {
     const auto delta = last - e->position();
     last = e->position();
-    pan(delta.x(), delta.y());
+    if (e->buttons() & Qt::RightButton) {
+        setBearing(bearing() - delta.x() * .4);
+        setTilt(tilt() + delta.y() * .3);
+    } else if (!camera.viewport.isEmpty()) {
+        const auto transform = view();
+        const auto shift = transform.screenToProjected(last + delta)
+                         - transform.screenToProjected(last);
+        setCenter(projection->inverse(transform.screenToProjected({width()/2, height()/2}) + shift));
+    }
 }
 
 void ExtendedMap::wheelEvent(QWheelEvent *e)

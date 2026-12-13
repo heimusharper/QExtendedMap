@@ -13,6 +13,32 @@ class CoreTest : public QObject {
     const double world = *web->horizontalPeriod();
 
 private slots:
+    void perspective()
+    {
+        for (auto crs : {web, ell}) {
+            for (double angle : {0., 37., 90., 225., 359.}) {
+                for (double tilt : {0., 42., 60.}) {
+                    MapCamera camera{{60, 179.99}, {801, 601}, 10.5, angle, tilt};
+                    MapTransform view(crs, camera, world/256);
+                    for (int y = 0; y <= 600; y += 100) {
+                        for (int x = 0; x <= 800; x += 100) {
+                            const QPointF pixel(x, y);
+                            const auto back = view.fromCoordinate(view.toCoordinate(pixel));
+                            QVERIFY(back && (*back - pixel).manhattanLength() < 1e-6);
+                        }
+                    }
+                }
+            }
+        }
+        const MapTransform view(web, {{0, 0}, {400, 400}, 0, 0, 60}, 1);
+        const auto far = view.projectedToScreen({0, 100});
+        const auto near = view.projectedToScreen({0, -100});
+        QVERIFY(near.y() - 200 > 200 - far.y());
+        QVERIFY(!std::isfinite(view.projectedToScreen({0, -1000}).x()));
+        QVERIFY_EXCEPTION_THROWN(MapTransform(web, {{0, 0}, {20, 20}, 0, 0, 61}, 1),
+                                 std::invalid_argument);
+    }
+
 #ifdef QEM_PROJ
     void utm()
     {

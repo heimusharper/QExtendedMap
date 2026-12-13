@@ -10,6 +10,8 @@
 #include <QNetworkReply>
 #include <QQuickWindow>
 #include <QSGImageNode>
+#include <QSGTextureMaterial>
+#include <QSGRendererInterface>
 #include <QtConcurrentRun>
 #include <cmath>
 
@@ -110,6 +112,12 @@ RasterTileLayer::RasterTileLayer(QQuickItem *parent) : QQuickItem(parent)
     attach(parent);
 }
 
+RasterTileLayer::~RasterTileLayer()
+{
+    if (cancelled)
+        *cancelled = true;
+}
+
 void RasterTileLayer::attach(QQuickItem *parent)
 {
     if (cancelled)
@@ -148,11 +156,27 @@ void RasterTileLayer::resetSource()
     if (cancelled)
         *cancelled = true;
     frame = {};
+    mesh.reset();
+    meshImages.clear();
     delete loader;
     loader = tiles ? new TileLoader(this) : nullptr;
     placements.clear();
     polish();
     update();
+}
+
+void RasterTileLayer::rememberView()
+{
+    auto *map = qobject_cast<ExtendedMap *>(parentItem());
+    if (!map || map->size().isEmpty())
+        return;
+    const auto view = map->view();
+    footprint.clear();
+    for (auto pixel : QPolygonF(boundingRect()))
+        footprint << view.screenToProjected(pixel);
+    frameCrs = map->crs();
+    frameModel = map->mapProjection();
+    preview.reset();
 }
 
 void RasterTileLayer::warp(const WarpInput &input)
@@ -168,6 +192,16 @@ void RasterTileLayer::warp(const WarpInput &input)
             emit tileError({}, plan.error);
             return;
         }
+        if (window() && window()->rendererInterface()->graphicsApi() != QSGRendererInterface::Software) {
+            mesh = std::make_shared<WarpPlan>(plan);
+            frame = {};
+            placements.clear();
+            rememberView();
+            loader->select(plan.requests);
+            meshImages = loader->images;
+            update();
+            return;
+        }
         loader->select(plan.requests, [this, plan, stop] {
             if (*stop)
                 return;
@@ -179,11 +213,7 @@ void RasterTileLayer::warp(const WarpInput &input)
                 auto *map = qobject_cast<ExtendedMap *>(parentItem());
                 if (!map || map->size().isEmpty())
                     return;
-                const auto transform = map->view();
-                projectedFrame = QRectF(transform.screenToProjected({0, 0}),
-                                        transform.screenToProjected({width(), height()}));
-                frameCrs = map->crs();
-                frameModel = map->mapProjection();
+                rememberView();
                 frame = result->result();
                 placements = {{QString(), boundingRect(), 0, 1}};
                 update();
@@ -203,10 +233,13 @@ void RasterTileLayer::updatePolish()
     if (cancelled)
         *cancelled = true;
     placements.clear();
+    preview.reset();
     update();
     auto *map = qobject_cast<ExtendedMap *>(parentItem());
     if (!map || !isVisible() || map->size().isEmpty() || !tiles ||
         (tiles->urlTemplate().isEmpty() && !tiles->generator())) {
+        mesh.reset();
+        meshImages.clear();
         if (loader)
             loader->select({});
         return;
@@ -217,13 +250,16 @@ void RasterTileLayer::updatePolish()
     const auto model = [](XyzTileSource::Projection p) {
         return p == XyzTileSource::WebMercator ? Mercator::Model::Web : Mercator::Model::Ellipsoidal;
     };
-    if (!map->crs().isEmpty() || (wmts && (!wmts->matrices.isEmpty() || !wmts->crs.isEmpty()))) {
+    const bool customGrid = wmts && (!wmts->matrices.isEmpty() || !wmts->crs.isEmpty());
+    if (map->bearing() != 0 || map->tilt() != 0 || !map->crs().isEmpty() || customGrid) {
+        if (mesh && !loader->images.isEmpty())
+            meshImages = loader->images;
         loader->select({});
         const double world = *Mercator(Mercator::Model::Web).horizontalPeriod();
         const int dimension = 1 << z;
         const double resolution = world / (256. * dimension);
         TileMatrix matrix{{-world/2, world/2}, dimension, dimension, {256, 256}, resolution, resolution};
-        if (wmts && (!wmts->matrices.isEmpty() || !wmts->crs.isEmpty())) {
+        if (customGrid) {
             z = qMin(z, int(wmts->matrices.size()) - 1);
             const auto custom = wmts->matrix(z);
             if (!custom) {
@@ -233,17 +269,34 @@ void RasterTileLayer::updatePolish()
             matrix = *custom;
         }
         // Move the previous frame with the camera while the next plan is built.
-        if (!frame.isNull() && frameCrs == map->crs() && frameModel == map->mapProjection()) {
+        bool reuse = false;
+        if ((mesh || !frame.isNull()) && frameCrs == map->crs() && frameModel == map->mapProjection()) {
             const auto view = map->view();
-            const auto a = view.projectedToScreen(projectedFrame.topLeft());
-            const auto b = view.projectedToScreen(projectedFrame.bottomRight());
-            placements.append({QString(), QRectF(a, b), 0, 1});
+            QPolygonF next;
+            for (const auto point : std::as_const(footprint)) {
+                const auto p = view.projectedToScreen(point);
+                if (!std::isfinite(p.x()) || !std::isfinite(p.y()))
+                    break;
+                next << p;
+            }
+            const QRectF oldRect(QPointF(), mesh ? mesh->size : frame.size());
+            reuse = next.size() >= 4 && QTransform::quadToQuad(QPolygonF(oldRect), next, preview);
+            if (reuse && !mesh)
+                placements.append({QString(), oldRect, 0, 1});
+        }
+        if (!reuse) {
+            mesh.reset();
+            meshImages.clear();
+            frame = {};
+            preview.reset();
         }
         warp({map->camera, map->crs(), wmts ? wmts->crs : QString{},
               model(map->mapProjection()), model(tiles->projection()),
-              map->crs().isEmpty() ? world/256 : map->baseResolution(), z, matrix});
+              map->crs().isEmpty() ? world/256 : map->baseResolution(), z, matrix, !customGrid});
         return;
     }
+    mesh.reset();
+    meshImages.clear();
     frame = {};
     const int n = 1 << z;
     const auto &target = *map->projection;
@@ -323,8 +376,11 @@ class TileRoot : public QSGTransformNode {
 public:
     QHash<qint64, QSGTexture *> textures;
     QMultiHash<qint64, QSGImageNode *> nodes;
+    QHash<QString, QSGGeometryNode *> batches;
+    std::shared_ptr<WarpPlan> current;
     ~TileRoot() override
     {
+        qDeleteAll(batches);
         qDeleteAll(nodes);
         qDeleteAll(textures);
     }
@@ -333,8 +389,53 @@ public:
 QSGNode *RasterTileLayer::updatePaintNode(QSGNode *old, UpdatePaintNodeData *)
 {
     auto *root = old ? static_cast<TileRoot *>(old) : new TileRoot;
+    root->setMatrix(QMatrix4x4(preview));
+    if (root->current != mesh) {
+        qDeleteAll(root->batches);
+        root->batches.clear();
+        root->current = mesh;
+    }
     auto unused = std::exchange(root->nodes, {});
     auto previous = std::exchange(root->textures, {});
+    if (mesh) {
+        for (int i = 0; i < mesh->requests.size(); ++i) {
+            const auto &key = mesh->requests[i].key;
+            auto image = loader->images.value(key);
+            if (image.isNull())
+                image = meshImages.value(key);
+            if (image.isNull())
+                continue;
+            const auto id = image.cacheKey();
+            auto *texture = root->textures.value(id);
+            if (!texture) {
+                texture = previous.take(id);
+                if (!texture)
+                    texture = window()->createTextureFromImage(image);
+                if (!texture)
+                    continue;
+                root->textures.insert(id, texture);
+            }
+            if (root->batches.contains(key))
+                continue;
+            const auto &vertices = mesh->triangles.at(i);
+            auto *geometry = new QSGGeometry(QSGGeometry::defaultAttributes_TexturedPoint2D(),
+                                             int(vertices.size()));
+            geometry->setDrawingMode(QSGGeometry::DrawTriangles);
+            auto *dest = geometry->vertexDataAsTexturedPoint2D();
+            for (const auto &v : vertices)
+                (dest++)->set(v.x, v.y, v.u, v.v);
+            auto *material = new QSGTextureMaterial;
+            material->setTexture(texture);
+            material->setFiltering(QSGTexture::Linear);
+            auto *node = new QSGGeometryNode;
+            node->setGeometry(geometry);
+            node->setMaterial(material);
+            node->setFlag(QSGNode::OwnsGeometry);
+            node->setFlag(QSGNode::OwnsMaterial);
+            root->appendChildNode(node);
+            root->batches.insert(key, node);
+        }
+    }
     for (const auto &p : placements) {
         const auto image = p.key.isEmpty() ? frame : loader->images.value(p.key);
         if (image.isNull())

@@ -9,6 +9,7 @@ namespace qem {
 
 class TileLoader;
 struct WarpInput;
+struct WarpPlan;
 
 class RasterTileLayer : public QQuickItem {
     Q_OBJECT
@@ -16,6 +17,7 @@ class RasterTileLayer : public QQuickItem {
     Q_PROPERTY(XyzTileSource *source READ source WRITE setSource NOTIFY sourceChanged)
 public:
     explicit RasterTileLayer(QQuickItem *parent = nullptr);
+    ~RasterTileLayer() override;
     XyzTileSource *source() const { return tiles; }
     void setSource(XyzTileSource *value);
 signals:
@@ -29,7 +31,11 @@ private:
     void warp(const WarpInput &input);
     std::shared_ptr<std::atomic_bool> cancelled;
     QImage frame;
-    QRectF projectedFrame;
+    std::shared_ptr<WarpPlan> mesh;
+    QHash<QString, QImage> meshImages;
+    QPolygonF footprint;
+    QTransform preview;
+    void rememberView();
     QString frameCrs;
     XyzTileSource::Projection frameModel = XyzTileSource::WebMercator;
     void attach(QQuickItem *parent);

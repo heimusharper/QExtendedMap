@@ -11,6 +11,7 @@ struct MapCamera {
     QSizeF viewport;
     double zoomLevel = 0;
     double bearing = 0; // clockwise degrees from north
+    double tilt = 0; // degrees from nadir, 0 to 60
 };
 
 class MapTransform {
@@ -18,6 +19,7 @@ public:
     // Throws std::invalid_argument for unusable camera or scale.
     MapTransform(std::shared_ptr<const MapProjection> projection,
                  const MapCamera &camera, double unitsPerPixelAtZoomZero);
+    MapTransform topDown() const;
     QPointF projectedToScreen(QPointF point) const;
     QPointF screenToProjected(QPointF pixel) const;
     std::optional<QPointF> fromCoordinate(const QGeoCoordinate &geo) const;
@@ -26,7 +28,7 @@ public:
 private:
     std::shared_ptr<const MapProjection> projection;
     QPointF origin, midpoint;
-    double resolution, cosine, sine;
+    double resolution, cosine, sine, tiltCos, perspective;
 };
 
 } // namespace qem

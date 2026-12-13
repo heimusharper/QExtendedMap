@@ -6,7 +6,7 @@ Window {
     id: root
     width: 1120
     height: 680
-    minimumWidth: 930
+    minimumWidth: 1040
     minimumHeight: 420
     visible: true
     color: "#f6f7f3"
@@ -14,6 +14,13 @@ Window {
     readonly property var reference: QtPositioning.coordinate(60, 30)
     property var location: reference
     property real level: 10
+    property real headingAngle: 0
+    property real pitch: 0
+
+    function perspectiveView() {
+        headingAngle = 26
+        pitch = 42
+    }
     property bool overlays: true
     property bool utm: false
     property real contourOpacity: 0.62
@@ -21,6 +28,8 @@ Window {
     function resetView() {
         location = reference
         level = 10
+        headingAngle = 0
+        pitch = 0
     }
 
     component Action: Rectangle {
@@ -41,11 +50,20 @@ Window {
     }
     Text {
         x: 24; y: 51
-        text: "Синтетический рельеф   /   XYZ  256 × 256"
+        text: "ПКМ   ·   поворот и наклон"
         font.pixelSize: 13; color: "#47656a"
     }
     Row {
         anchors.right: parent.right; anchors.rightMargin: 24; y: 23; spacing: 8
+        Action {
+            label: root.pitch || root.headingAngle ? "Вид сверху" : "Перспектива"
+            onTriggered: {
+                if (root.pitch || root.headingAngle) {
+                    root.pitch = 0
+                    root.headingAngle = 0
+                } else root.perspectiveView()
+            }
+        }
         Action {
             visible: projAvailable
             label: root.utm ? "Вернуть 3395" : "UTM 36N"
@@ -94,6 +112,10 @@ Window {
             baseResolution: 78271.516964
             center: root.location
             zoomLevel: root.level
+            bearing: root.headingAngle
+            tilt: root.pitch
+            onBearingChanged: root.headingAngle = bearing
+            onTiltChanged: root.pitch = tilt
             onCenterChanged: {
                 if (center !== root.location)
                     root.location = QtPositioning.coordinate(Math.max(-85.0511287798066,
@@ -162,7 +184,8 @@ Window {
     }
     Text {
         x: 24; y: parent.height - 40
-        text: "Центр   " + root.location.latitude.toFixed(6) + "°    " + root.location.longitude.toFixed(6) + "°"
+        text: root.location.latitude.toFixed(5) + "°    " + root.location.longitude.toFixed(5)
+              + "°       Поворот  " + Math.round(root.headingAngle) + "°     Наклон  " + Math.round(root.pitch) + "°"
         color: "#173d40"; font.pixelSize: 14
     }
     Row {

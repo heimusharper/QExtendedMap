@@ -1,3 +1,4 @@
+#include "rasterwarp.h"
 #include "projprojection.h"
 #include "tilesources.h"
 #include <sqlite3.h>
@@ -23,6 +24,90 @@ using namespace qem;
 class QuickTest : public QObject {
     Q_OBJECT
 private slots:
+    void meshCoverage()
+    {
+        const double half = *Mercator(Mercator::Model::Web).horizontalPeriod() / 2;
+        const double res = half * 2 / (256 * 1024);
+        const TileMatrix grid{{-half, half}, 1024, 1024, {256,256}, res, res};
+        WarpInput input{{{60,179.99}, {360,240}, 10.25, 29, 0}, {}, {},
+                        Mercator::Model::Web, Mercator::Model::Ellipsoidal,
+                        half/128, 10, grid, true};
+        const std::atomic_bool cancelled{false};
+        int flat = 0;
+        for (double tilt : {0., 42., 60.}) {
+            input.camera.tilt = tilt;
+            const auto plan = WarpPlan::build(input, cancelled);
+            QVERIFY(plan.error.isEmpty());
+            QHash<QString,QImage> images;
+            QImage image(256,256,QImage::Format_RGB32);
+            image.fill(Qt::green);
+            int count = 0;
+            bool west = false, east = false;
+            for (int i = 0; i < plan.requests.size(); ++i) {
+                const auto &r = plan.requests[i];
+                west |= r.x == 0;
+                east |= r.x == 1023;
+                images.insert(r.key, image);
+                count += plan.triangles[i].size()/3;
+            }
+            QVERIFY(west && east);
+            if (!tilt)
+                flat = count;
+            else
+                QVERIFY(count > flat);
+            const auto frame = plan.render(images);
+            for (int y = 0; y < frame.height(); ++y)
+                for (int x = 0; x < frame.width(); ++x)
+                    QCOMPARE(frame.pixel(x,y), qRgb(0,255,0));
+        }
+    }
+
+    void tiltedNavigation()
+    {
+        QQuickWindow window;
+        window.resize(400, 300);
+        ReliefSource ell;
+        ell.setProjection(XyzTileSource::EllipsoidalMercator);
+        ExtendedMap map(window.contentItem());
+        map.setSize(window.size());
+        map.setSource(&ell);
+        map.setProjection(XyzTileSource::WebMercator);
+        map.setCenter({60,30});
+        map.setZoomLevel(10);
+        map.setBearing(-330);
+        map.setTilt(90);
+        QCOMPARE(map.bearing(), 30.);
+        QCOMPARE(map.tilt(), 60.);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        QTRY_COMPARE(window.grabWindow().pixelColor(200,150), QColor("#d64a2f"));
+        const QPoint start(145, 120), end(167, 135);
+        const auto anchor = map.toCoordinate(start);
+        QTest::mousePress(&window, Qt::LeftButton, {}, start);
+        QTest::mouseMove(&window, end);
+        QTest::mouseRelease(&window, Qt::LeftButton, {}, end);
+        QVERIFY((map.fromCoordinate(anchor) - end).manhattanLength() < 1e-6);
+        map.zoomAt(end, 10.5);
+        QVERIFY((map.fromCoordinate(anchor) - end).manhattanLength() < 1e-6);
+        QTest::mousePress(&window, Qt::RightButton, {}, start);
+        QTest::mouseMove(&window, end);
+        QTest::mouseRelease(&window, Qt::RightButton, {}, end);
+        QVERIFY(map.bearing() > 30 && map.tilt() < 60);
+        const auto dot = map.fromCoordinate({60,30}).toPoint();
+        QVERIFY(window.contentItem()->boundingRect().contains(dot));
+        QTRY_COMPARE(window.grabWindow().pixelColor(dot), QColor("#d64a2f"));
+
+        // The original center may leave the viewport. The grabbed point must stay anchored.
+        map.setTilt(60);
+        const QPoint far(125, 80), moved(146, 115);
+        const auto grabbed = map.toCoordinate(far);
+        QTest::mousePress(&window, Qt::LeftButton, {}, far);
+        QTest::mouseMove(&window, moved);
+        QTest::mouseRelease(&window, Qt::LeftButton, {}, moved);
+        map.zoomAt(moved, 11);
+        QVERIFY((map.fromCoordinate(grabbed) - moved).manhattanLength() < 1e-6);
+    }
+
     void mbtiles()
     {
         QTemporaryDir dir;
@@ -284,6 +369,8 @@ private slots:
             QTRY_COMPARE(pixel(reference.atDistanceAndAzimuth(10500, 90)), QColor(Qt::cyan));
             QTRY_COMPARE(pixel(reference.atDistanceAndAzimuth(13500, 90)), window.color());
         }
+        map->setBearing(22);
+        map->setTilt(35);
         map->setZoomLevel(8.5);
         map->pan(20, -14);
         QTRY_COMPARE(pixel({60.2, 29.5}), QColor(Qt::red));
@@ -297,6 +384,8 @@ private slots:
         QTRY_COMPARE(pixel({60.2, 30.5}), window.color());
         QTRY_COMPARE(pixel({60.2, 29.5}), window.color());
 
+        map->setBearing(0);
+        map->setTilt(0);
         map->setZoomLevel(3);
         map->setCenter({0, 0});
         const QList<QGeoCoordinate> crossing{{0, 179}, {0, -179}};

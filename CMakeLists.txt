@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(QExtendedMap VERSION 0.5.0 LANGUAGES CXX)
+project(QExtendedMap VERSION 0.6.0 LANGUAGES CXX)
 
 find_package(Qt6 6.8 REQUIRED COMPONENTS Core Positioning)
 add_library(QExtendedMapCore STATIC
