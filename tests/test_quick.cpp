@@ -69,6 +69,7 @@ private slots:
         QCOMPARE(stub.urls[0].host(), "tile.googleapis.com");
         QCOMPARE(stub.urls[0].path(), "/v1/createSession");
         QVERIFY(stub.sessionBody.contains("roadmap"));
+        QVERIFY(stub.sessionBody.contains(R"("language":"en")"));
         QVERIFY(stub.urls[1].path().endsWith("/viewport"));
         const QUrlQuery viewport(stub.urls[1]);
         QCOMPARE(viewport.queryItemValue("zoom"), "10");
@@ -266,6 +267,7 @@ private slots:
         const auto tile = provider.tileUrl(10,597,298);
         QCOMPARE(tile.host(), "tiles.api-maps.yandex.ru");
         QCOMPARE(QUrlQuery(tile).queryItemValue("apikey"), "demo-only");
+        QCOMPARE(QUrlQuery(tile).queryItemValue("lang"), "en_US");
         QCOMPARE(QUrlQuery(tile).queryItemValue("projection"), "wgs84_mercator");
         QCOMPARE(provider.projection(), XyzTileSource::EllipsoidalMercator);
         QVERIFY(!provider.diskCacheEnabled && !provider.memoryCacheEnabled);

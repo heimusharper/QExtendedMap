@@ -11,7 +11,7 @@ Window {
     minimumWidth: 970; minimumHeight: 710
     visible: true
     color: "#f6f7f3"
-    title: "QExtendedMap · Слои карты"
+    title: "QExtendedMap · Map layers"
     readonly property var reference: QtPositioning.coordinate(60, 30)
     property bool overlays: true
     property bool swapped: false
@@ -185,7 +185,8 @@ Window {
         }
         FileDialog {
             id: picker
-            title: "Открыть GeoTIFF"
+            title: "Open GeoTIFF"
+            acceptLabel: "Open"; rejectLabel: "Cancel"
             nameFilters: ["GeoTIFF (*.tif *.tiff *.TIF *.TIFF)"]
             onAccepted: raster.file = selectedFile
         }
@@ -194,7 +195,7 @@ Window {
         readonly property XyzTileSource selected: rasterMode ? raster : mode === 0 ? demoSource : online
         function failed(message) {
             if (yandex && (message.startsWith("HTTP 401") || message.startsWith("HTTP 403")))
-                message = "Яндекс · проверьте доступ и ключ"
+                message = "Yandex · Check access and API key"
             problem = message
             timeout.restart()
         }
@@ -205,19 +206,19 @@ Window {
         border.color: "#dce5df"
         Text {
             x: 14; y: 12
-            text: "Слой " + control.letter
+            text: "Layer " + control.letter
             font.pixelSize: 16; font.bold: true; color: "#173d40"
         }
         Text {
             anchors.right: parent.right; anchors.rightMargin: 14; y: 14
-            text: control.above ? "Верхний" : "Нижний"
+            text: control.above ? "Top" : "Bottom"
             font.pixelSize: 13; color: "#47656a"
         }
         Selector {
             id: provider
             x: 14; y: 42; width: parent.width - 28
             objectName: "provider" + control.letter
-            model: [control.demoName, "Google Maps", "Яндекс · эллипсоид", "Яндекс · сфера", "Свой XYZ"].concat(Array.from(online.publicNames), raster.supported ? ["GeoTIFF · файл"] : [])
+            model: [control.demoName, "Google Maps", "Yandex · Ellipsoid", "Yandex · Sphere", "Custom XYZ"].concat(Array.from(online.publicNames), raster.supported ? ["GeoTIFF · File"] : [])
             onActivated: {
                 control.problem = ""
                 if (control.rasterMode) control.showRaster()
@@ -228,7 +229,7 @@ Window {
             id: fade
             objectName: "fade" + control.letter
             x: 14; y: 91; width: parent.width - 28
-            title: "Непрозрачность"
+            title: "Opacity"
         }
         Text {
             x: 14; y: 142; width: parent.width - 28
@@ -242,16 +243,16 @@ Window {
             visible: control.rasterMode
             x: 14; y: 140; spacing: 10
             Text {
-                text: "Открыть…"; color: "#176763"; font.underline: true; font.pixelSize: 13
+                text: "Open…"; color: "#176763"; font.underline: true; font.pixelSize: 13
                 MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: picker.open() }
             }
             Text {
-                text: raster.ready ? "Вписать" : ""; color: "#176763"; font.underline: true; font.pixelSize: 13
+                text: raster.ready ? "Fit to map" : ""; color: "#176763"; font.underline: true; font.pixelSize: 13
                 MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: raster.fitToMap(map) }
             }
             Text {
                 width: raster.ready ? 120 : 182; elide: Text.ElideRight; font.pixelSize: 12
-                text: raster.errorString || raster.crs || "Загрузка…"
+                text: raster.errorString || raster.crs || "Loading…"
                 color: raster.errorString ? "#993f27" : "#54716a"
                 ToolTip.visible: tip.containsMouse
                 ToolTip.text: raster.errorString || raster.file.toString()
@@ -265,13 +266,13 @@ Window {
         font.pixelSize: 24; font.bold: true; color: "#173d40"
     }
     Text {
-        x: 24; y: 49; text: "ПКМ   ·   поворот и наклон"
+        x: 24; y: 49; text: "Right-drag to rotate and tilt"
         font.pixelSize: 13; color: "#47656a"
     }
     Row {
         anchors.right: parent.right; anchors.rightMargin: 24; y: 22; spacing: 9
         Action {
-            label: map.tilt || map.bearing ? "Вид сверху" : "Перспектива"
+            label: map.tilt || map.bearing ? "Top view" : "Perspective"
             onTriggered: {
                 if (map.tilt || map.bearing) { map.tilt = 0; map.bearing = 0 }
                 else root.perspectiveView()
@@ -281,8 +282,8 @@ Window {
         Text { width: 72; height: 36; text: "z  " + map.zoomLevel.toFixed(2); color: "#173d40"
                horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
         Action { label: "+"; onTriggered: map.zoomLevel = Math.min(19, map.zoomLevel + 1) }
-        Action { label: root.island ? "К острову" : "К точке 60°, 30°"; onTriggered: root.resetView() }
-        Action { label: root.diagnostics ? "Скрыть статистику" : "Диагностика"
+        Action { label: root.island ? "Back to island" : "Back to 60°, 30°"; onTriggered: root.resetView() }
+        Action { label: root.diagnostics ? "Hide stats" : "Diagnostics"
                  onTriggered: root.diagnostics = !root.diagnostics }
     }
 
@@ -292,40 +293,40 @@ Window {
         anchors.right: parent.right; anchors.rightMargin: 24
         y: 84; height: parent.height - 105
         Text {
-            text: "Слои"; font.pixelSize: 21; font.bold: true; color: "#173d40"
+            text: "Layers"; font.pixelSize: 21; font.bold: true; color: "#173d40"
             y: 4
         }
         Action {
             objectName: "swap"
             anchors.right: parent.right
-            label: "⇅  Поменять местами"
+            label: "⇅  Swap layers"
             onTriggered: root.swapped = !root.swapped
         }
         LayerControl {
             id: layerA; letter: "A"; width: parent.width; above: root.swapped
             y: above ? 49 : 226
-            demoSource: webSource; demoName: "Демо · рельеф"; strength: 1
+            demoSource: webSource; demoName: "Demo · Relief"; strength: 1
         }
         LayerControl {
             id: layerB; letter: "B"; width: parent.width; above: !root.swapped
             y: above ? 49 : 226
-            demoSource: ellipsoidSource; demoName: "Демо · высоты"; strength: 1
+            demoSource: ellipsoidSource; demoName: "Demo · Elevation"; strength: 1
         }
-        Fade { id: objects; objectName: "fadeObjects"; y: 412; title: "Объекты"; width: parent.width }
+        Fade { id: objects; objectName: "fadeObjects"; y: 412; title: "Map features"; width: parent.width }
         Text {
-            y: 479; text: "Проекция карты"
+            y: 479; text: "Map projection"
             font.pixelSize: 14; font.bold: true; color: "#173d40"
         }
         Selector {
             id: target
             y: 503; width: parent.width
-            model: projAvailable ? ["EPSG:3857 · сфера", "EPSG:3395 · эллипсоид", root.island ? "EPSG:32618 · UTM 18N" : "EPSG:32636 · UTM 36N"]
-                                 : ["EPSG:3857 · сфера", "EPSG:3395 · эллипсоид"]
+            model: projAvailable ? ["EPSG:3857 · Web Mercator", "EPSG:3395 · World Mercator", root.island ? "EPSG:32618 · UTM 18N" : "EPSG:32636 · UTM 36N"]
+                                 : ["EPSG:3857 · Web Mercator", "EPSG:3395 · World Mercator"]
             currentIndex: root.utm && projAvailable ? 2 : 0
         }
         Text {
             y: 561; visible: parent.height > 591
-            text: root.island ? "Андрос · 9 условных точек на побережье" : "Объекты — тестовые данные."
+            text: root.island ? "Andros · 9 sample coastal markers" : "Sample map features"
             font.pixelSize: 13; color: "#47656a"
         }
     }
@@ -446,8 +447,8 @@ Window {
             width: stats.width + 24; height: 32; color: "#e6163f41"
             Text {
                 id: stats; anchors.centerIn: parent; color: "white"; font.pixelSize: 13
-                text: root.fps + " FPS   ·   Тайлы A/B  " + rasterA.tileCount + " / " + rasterB.tileCount
-                      + "   ·   Сетка A/B  " + rasterA.warpMs.toFixed(2) + " / " + rasterB.warpMs.toFixed(2) + " мс"
+                text: root.fps + " FPS   ·   Tiles A/B  " + rasterA.tileCount + " / " + rasterB.tileCount
+                      + "   ·   Mesh A/B  " + rasterA.warpMs.toFixed(2) + " / " + rasterB.warpMs.toFixed(2) + " ms"
             }
         }
         Image {
@@ -493,7 +494,7 @@ Window {
     Text {
         x: 24; y: parent.height - 39
         text: map.center.latitude.toFixed(5) + "°    " + map.center.longitude.toFixed(5)
-              + "°       Поворот  " + Math.round(map.bearing) + "°     Наклон  " + Math.round(map.tilt) + "°"
+              + "°       Bearing  " + Math.round(map.bearing) + "°     Tilt  " + Math.round(map.tilt) + "°"
         color: "#173d40"; font.pixelSize: 14
     }
 }
