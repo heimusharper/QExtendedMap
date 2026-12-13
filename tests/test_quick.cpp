@@ -25,8 +25,17 @@ using namespace qem;
 class QuickTest : public QObject {
     Q_OBJECT
 private slots:
+    void googleSession_data()
+    {
+        QTest::addColumn<QByteArray>("apiKey");
+        QTest::newRow("configured") << QByteArray("demo-only");
+        QTest::newRow("missing") << QByteArray();
+        QTest::newRow("blank") << QByteArray("   ");
+    }
+
     void googleSession()
     {
+        QFETCH(QByteArray, apiKey);
         class Stub : public QNetworkAccessManager {
         public:
             QList<QUrl> urls;
@@ -48,7 +57,10 @@ private slots:
         map.setCenter({60,30});
         map.setZoomLevel(10);
         DemoProvider provider(&stub);
-        qputenv("GOOGLE_MAP_TILES_API_KEY", "demo-only");
+        if (apiKey.isNull())
+            qunsetenv("GOOGLE_MAP_TILES_API_KEY");
+        else
+            qputenv("GOOGLE_MAP_TILES_API_KEY", apiKey);
         provider.select(1, &map);
         qunsetenv("GOOGLE_MAP_TILES_API_KEY");
         QTRY_COMPARE(provider.attribution(), "Test attribution");
@@ -63,6 +75,10 @@ private slots:
         QVERIFY(viewport.queryItemValue("south").toDouble() < 60);
         const auto tile = provider.tileUrl(10,597,297);
         QCOMPARE(tile.path(), "/v1/2dtiles/10/597/297");
+        for (auto url : {stub.urls.at(0), stub.urls.at(1), tile}) {
+            QCOMPARE(QUrlQuery(url).hasQueryItem("key"), !apiKey.trimmed().isEmpty());
+            QCOMPARE(QUrlQuery(url).queryItemValue("key"), QString::fromUtf8(apiKey.trimmed()));
+        }
         QCOMPARE(QUrlQuery(tile).queryItemValue("session"), "local-test");
         QVERIFY(!provider.diskCacheEnabled && !provider.memoryCacheEnabled);
         map.pan(30,0);
@@ -141,16 +157,21 @@ private slots:
         provider.select(2, &map);
         const auto tile = provider.tileUrl(10,597,298);
         QCOMPARE(tile.host(), "tiles.api-maps.yandex.ru");
+        QCOMPARE(QUrlQuery(tile).queryItemValue("apikey"), "demo-only");
         QCOMPARE(QUrlQuery(tile).queryItemValue("projection"), "wgs84_mercator");
         QCOMPARE(provider.projection(), XyzTileSource::EllipsoidalMercator);
         QVERIFY(!provider.diskCacheEnabled && !provider.memoryCacheEnabled);
         provider.select(3, &map);
         QCOMPARE(QUrlQuery(provider.tileUrl(0,0,0)).queryItemValue("projection"), "web_mercator");
         qunsetenv("YANDEX_TILES_API_KEY");
-        qunsetenv("GOOGLE_MAP_TILES_API_KEY");
-        provider.select(1, &map);
-        QVERIFY(provider.status().contains("GOOGLE_MAP_TILES_API_KEY"));
-        QVERIFY(provider.urlTemplate().isEmpty());
+        for (int choice : {2, 3}) {
+            provider.select(choice, &map);
+            QVERIFY(provider.status().isEmpty());
+            QVERIFY(!QUrlQuery(provider.tileUrl(10,597,298)).hasQueryItem("apikey"));
+        }
+        provider.select(5, &map);
+        QCOMPARE(provider.tileUrl(10,597,297), QUrl("https://tile.openstreetmap.org/10/597/297.png"));
+        QVERIFY(provider.diskCacheEnabled);
     }
 
     void meshCoverage()
@@ -599,14 +620,20 @@ private slots:
         QCOMPARE(map->findChild<RasterTileLayer *>("contourLayer")->opacity(), .25);
         auto *selector = window->findChild<QQuickItem *>("providerB");
         QVERIFY(selector);
-        qunsetenv("GOOGLE_MAP_TILES_API_KEY");
-        selector->setProperty("currentIndex", 1);
-        QVERIFY(QMetaObject::invokeMethod(selector, "activated", Q_ARG(int, 1)));
+        fadeB->setProperty("value", 0.);
+        selector->setProperty("currentIndex", 5);
+        QVERIFY(QMetaObject::invokeMethod(selector, "activated", Q_ARG(int, 5)));
         auto *online = qobject_cast<DemoProvider *>(b->source());
-        QVERIFY(online && online->status().contains("GOOGLE_MAP_TILES_API_KEY"));
+        QVERIFY(online && online->status().isEmpty());
+        QCOMPARE(online->tileUrl(0,0,0).host(), "tile.openstreetmap.org");
+        auto *credit = window->findChild<QQuickItem *>("osmCredit");
+        QVERIFY(credit && !credit->isVisible());
+        fadeB->setProperty("value", 1.);
+        QVERIFY(credit->isVisible());
         selector->setProperty("currentIndex", 0);
         QVERIFY(QMetaObject::invokeMethod(selector, "activated", Q_ARG(int, 0)));
         QCOMPARE(b->source(), &ell);
+        QVERIFY(!credit->isVisible());
         const QPoint start(300, 240);
         QTest::mousePress(window, Qt::LeftButton, {}, start);
         QTest::mouseMove(window, start + QPoint(40, 20));

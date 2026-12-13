@@ -138,6 +138,8 @@ private:
                 continue;
             }
             QNetworkRequest req(map->source()->tileUrl(r.z, r.x, r.y));
+            if (req.url().host() == "tile.openstreetmap.org")
+                req.setRawHeader("User-Agent", "QExtendedMap/0.7 (+https://github.com/heimusharper/QExtendedMap)");
             req.setTransferTimeout(15000);
             auto *manager = map->source()->diskCacheEnabled ? diskNetwork() : &network;
             auto *reply = manager->get(req);

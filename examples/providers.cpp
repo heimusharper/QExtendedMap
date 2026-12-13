@@ -35,12 +35,16 @@ void DemoProvider::select(int choice, qem::ExtendedMap *map)
     key.clear();
     view = map;
     mode = choice;
-    diskCacheEnabled = mode == 4 && qEnvironmentVariableIntValue("QEM_XYZ_DISK_CACHE") == 1;
+    diskCacheEnabled = mode == 5 || (mode == 4 && qEnvironmentVariableIntValue("QEM_XYZ_DISK_CACHE") == 1);
     memoryCacheEnabled = parentFallback = mode == 4;
     setProjection(mode == 2 ? EllipsoidalMercator : WebMercator);
     report({});
     if (!mode)
         return;
+    if (mode == 5) {
+        setUrlTemplate("https://tile.openstreetmap.org/{z}/{x}/{y}.png");
+        return;
+    }
     if (mode == 4) {
         const auto pattern = qEnvironmentVariable("QEM_XYZ_URL");
         if (!pattern.contains("{x}") || !pattern.contains("{y}") || !pattern.contains("{z}"))
@@ -50,8 +54,6 @@ void DemoProvider::select(int choice, qem::ExtendedMap *map)
     }
     const auto env = mode == 1 ? "GOOGLE_MAP_TILES_API_KEY" : "YANDEX_TILES_API_KEY";
     key = qEnvironmentVariable(env).trimmed();
-    if (key.isEmpty())
-        return report(QStringLiteral("Нужен ключ %1").arg(env));
     if (mode == 1) {
         moved = connect(map, &qem::ExtendedMap::viewChanged, this, [this] {
             ++metadata;
@@ -65,14 +67,15 @@ void DemoProvider::select(int choice, qem::ExtendedMap *map)
 
 QUrl DemoProvider::tileUrl(int z, int x, int y) const
 {
-    if (mode == 4 || mode == 0)
+    if (mode == 4 || mode == 5 || mode == 0)
         return XyzTileSource::tileUrl(z, x, y);
     QUrl url(urlTemplate());
     QUrlQuery query;
     if (mode == 1) {
         url.setPath(QString("/v1/2dtiles/%1/%2/%3").arg(z).arg(x).arg(y));
         query.addQueryItem("session", session);
-        query.addQueryItem("key", key);
+        if (!key.isEmpty())
+            query.addQueryItem("key", key);
     } else {
         query.addQueryItem("x", QString::number(x));
         query.addQueryItem("y", QString::number(y));
@@ -80,7 +83,8 @@ QUrl DemoProvider::tileUrl(int z, int x, int y) const
         query.addQueryItem("l", "map");
         query.addQueryItem("lang", "ru_RU");
         query.addQueryItem("projection", mode == 2 ? "wgs84_mercator" : "web_mercator");
-        query.addQueryItem("apikey", key);
+        if (!key.isEmpty())
+            query.addQueryItem("apikey", key);
     }
     url.setQuery(query);
     return url;
@@ -90,7 +94,8 @@ void DemoProvider::createSession()
 {
     report("Google Maps · создание сессии…");
     QUrl url("https://tile.googleapis.com/v1/createSession");
-    url.setQuery(QUrlQuery{{"key", key}});
+    if (!key.isEmpty())
+        url.setQuery(QUrlQuery{{"key", key}});
     QNetworkRequest req(url);
     req.setTransferTimeout(15000);
     req.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
@@ -103,7 +108,8 @@ void DemoProvider::createSession()
         session = json.value("session").toString();
         if (session.isEmpty() || reply->error() != QNetworkReply::NoError) {
             setUrlTemplate({});
-            return report("Google Maps · ошибка сессии. Проверьте ключ и доступ к API");
+            return report(key.isEmpty() ? "Google требует ключ · попробуйте OpenStreetMap"
+                                        : "Google Maps · ошибка сессии. Проверьте ключ");
         }
         const auto seconds = json.value("expiry").toVariant().toLongLong() - QDateTime::currentSecsSinceEpoch();
         renewal.start(int(qBound<qint64>(60LL, seconds - 300, 1209600LL)) * 1000);
@@ -133,10 +139,13 @@ void DemoProvider::viewport(bool alternate)
     }
     QUrl url(alternate ? "https://tile.googleapis.com/v1/viewport"
                        : "https://tile.googleapis.com/tile/v1/viewport");
-    url.setQuery(QUrlQuery{{"key", key}, {"session", session},
+    QUrlQuery query{{"session", session},
         {"zoom", QString::number(int(view->zoomLevel()))},
         {"north", QString::number(north,'f',9)}, {"south", QString::number(south,'f',9)},
-        {"west", QString::number(west,'f',9)}, {"east", QString::number(east,'f',9)}});
+        {"west", QString::number(west,'f',9)}, {"east", QString::number(east,'f',9)}};
+    if (!key.isEmpty())
+        query.addQueryItem("key", key);
+    url.setQuery(query);
     QNetworkRequest req(url);
     req.setTransferTimeout(15000);
     auto *reply = network->get(req);

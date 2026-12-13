@@ -121,6 +121,8 @@ Window {
         readonly property bool yandex: (mode === 2 || mode === 3) && online.urlTemplate !== "" && strength > 0
         readonly property XyzTileSource selected: mode === 0 ? demoSource : online
         function failed(message) {
+            if (yandex && (message.startsWith("HTTP 401") || message.startsWith("HTTP 403")))
+                message = "Яндекс · проверьте доступ и ключ"
             problem = message
             timeout.restart()
         }
@@ -143,7 +145,7 @@ Window {
             id: provider
             x: 14; y: 42; width: parent.width - 28
             objectName: "provider" + control.letter
-            model: [control.demoName, "Google Maps", "Яндекс · эллипсоид", "Яндекс · сфера", "Свой XYZ"]
+            model: [control.demoName, "Google Maps", "Яндекс · эллипсоид", "Яндекс · сфера", "Свой XYZ", "OpenStreetMap · без ключа"]
             onActivated: {
                 control.problem = ""
                 online.select(currentIndex, map)
@@ -326,6 +328,23 @@ Window {
             source: "qrc:/examples/yandex.png"
             MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor
                 onClicked: Qt.openUrlExternally("https://yandex.ru/maps/") }
+        }
+        Rectangle {
+            visible: (layerA.mode === 5 && layerA.strength > 0) || (layerB.mode === 5 && layerB.strength > 0)
+            objectName: "osmCredit"
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: google.credit.length > 0 ? google.height + 22 : 0
+            width: osmText.width + 20; height: 28; color: "white"
+            Text {
+                id: osmText; anchors.centerIn: parent
+                text: "© OpenStreetMap contributors"
+                font.pixelSize: 13; font.underline: true; color: "#174e58"
+            }
+            MouseArea {
+                anchors.fill: parent; cursorShape: Qt.PointingHandCursor
+                onClicked: Qt.openUrlExternally("https://www.openstreetmap.org/copyright")
+            }
         }
         Rectangle {
             visible: google.credit.length > 0
