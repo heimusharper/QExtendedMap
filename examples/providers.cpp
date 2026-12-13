@@ -36,7 +36,8 @@ void DemoProvider::select(int choice, qem::ExtendedMap *map)
     view = map;
     mode = choice;
     diskCacheEnabled = mode == 5 || (mode == 4 && qEnvironmentVariableIntValue("QEM_XYZ_DISK_CACHE") == 1);
-    memoryCacheEnabled = parentFallback = mode == 4;
+    memoryCacheEnabled = mode == 4;
+    parentFallback = true;
     setProjection(mode == 2 ? EllipsoidalMercator : WebMercator);
     report({});
     if (!mode)

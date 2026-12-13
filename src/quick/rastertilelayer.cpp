@@ -5,6 +5,7 @@
 #include "tilesources.h"
 #include <utility>
 #include <QCache>
+#include <QTimer>
 #include <QCoreApplication>
 #include <QElapsedTimer>
 #include <QNetworkDiskCache>
@@ -40,7 +41,14 @@ static QNetworkAccessManager *diskNetwork()
 // One loader per source revision. Destroying it disconnects all stale callbacks.
 class TileLoader : public QObject {
 public:
-    explicit TileLoader(RasterTileLayer *item) : QObject(item), map(item) {}
+    explicit TileLoader(RasterTileLayer *item) : QObject(item), map(item)
+    {
+        refresh.setSingleShot(true);
+        connect(&refresh, &QTimer::timeout, this, [this] {
+            if (ready)
+                ready();
+        });
+    }
     QHash<QString, QImage> images;
 
     QHash<QString, QImage> previews;
@@ -55,6 +63,8 @@ public:
     void select(const QList<Request> &requests, std::function<void()> complete = {},
                 int visibleCount = 0, std::function<void()> visible = {})
     {
+        refresh.stop();
+        children.clear();
         ready = std::move(complete);
         viewportReady = std::move(visible);
         missingVisible.clear();
@@ -72,26 +82,14 @@ public:
             }
             if (viewportReady && wanted.size() <= visibleCount)
                 missingVisible.insert(r.key);
+            const auto *wmts = qobject_cast<WmtsTileSource *>(map->source());
+            if (r.z > 0 && map->source()->parentFallback && (!wmts || wmts->matrices.isEmpty()))
+                preparePreview(r);
             if (!active.contains(r.key))
                 pending.append(r);
-            // Crop only a previously loaded ancestor; never request extra tiles.
-            auto *source = map->source();
-            auto *wmts = qobject_cast<WmtsTileSource *>(source);
-            if (!source->parentFallback || (wmts && !wmts->matrices.isEmpty()))
-                continue;
-            for (int d = 1; d <= qMin(3, r.z); ++d) {
-                const auto key = QStringLiteral("%1/%2/%3").arg(r.z-d).arg(r.x >> d).arg(r.y >> d);
-                if (auto *parent = cache.object(key)) {
-                    const int w = parent->width() >> d, h = parent->height() >> d;
-                    const int mask = (1 << d) - 1;
-                    if (w && h)
-                        previews.insert(r.key, parent->copy((r.x & mask)*w, (r.y & mask)*h, w, h));
-                    break;
-                }
-            }
         }
         previews.removeIf([this](auto it) { return !wanted.contains(it.key()); });
-        images.removeIf([this](auto it) { return !wanted.contains(it.key()); });
+        images.removeIf([this](auto it) { return !wanted.contains(it.key()) && !children.contains(it.key()); });
         pump();
     }
 
@@ -104,6 +102,38 @@ private:
     QList<Request> pending;
     QSet<QString> active, wanted;
 
+    QHash<QString, QList<Request>> children;
+    QTimer refresh;
+
+    void crop(const Request &r, const QImage &parent, int depth)
+    {
+        const int w = parent.width() >> depth, h = parent.height() >> depth;
+        const int mask = (1 << depth) - 1;
+        if (w && h)
+            previews.insert(r.key, parent.copy((r.x & mask)*w, (r.y & mask)*h, w, h));
+    }
+
+    void preparePreview(const Request &r)
+    {
+        for (int d = 1; d <= qMin(3, r.z); ++d) {
+            const int x = r.x >> d, y = r.y >> d;
+            const auto key = QStringLiteral("%1/%2/%3").arg(r.z-d).arg(x).arg(y);
+            // Keep the previous level available during zoom even without an LRU cache.
+            const auto parent = images.constFind(key);
+            const auto *image = parent != images.cend() ? &parent.value() : cache.object(key);
+            if (d == 1) {
+                auto &siblings = children[key];
+                if (!image && siblings.isEmpty() && !active.contains(key))
+                    pending.append({key, r.z-1, x, y});
+                siblings.append(r);
+            }
+            if (image) {
+                crop(r, *image, d);
+                return;
+            }
+        }
+    }
+
     void finish(const Request &r, QImage image, const QString &error = {})
     {
         active.remove(r.key);
@@ -113,7 +143,21 @@ private:
                 images.insert(r.key, image);
                 map->update();
             }
-            previews.remove(r.key);
+            bool changedPreview = previews.remove(r.key);
+            const auto siblings = children.constFind(r.key);
+            if (siblings != children.cend()) {
+                images.insert(r.key, image);
+                for (const auto &child : siblings.value()) {
+                    if (!images.contains(child.key)) {
+                        crop(child, image, 1);
+                        changedPreview = true;
+                    }
+                }
+                map->update();
+            }
+            // Coalesce software redraws while other tiles are still in flight.
+            if (changedPreview && ready && !refresh.isActive())
+                refresh.start(32);
             if (map->source()->memoryCacheEnabled)
                 cache.insert(r.key, new QImage(image), int(image.sizeInBytes() / 1024 + 1));
         }
@@ -162,9 +206,11 @@ private:
             });
         }
         if (ready && pending.isEmpty() && active.isEmpty()) {
+            refresh.stop();
             viewportReady = {};
             std::exchange(ready, {})();
         } else if (viewportReady && missingVisible.isEmpty()) {
+            refresh.stop();
             std::exchange(viewportReady, {})();
         }
     }

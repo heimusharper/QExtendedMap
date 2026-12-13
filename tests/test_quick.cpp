@@ -149,6 +149,61 @@ private slots:
         QVERIFY(map.baseLayer()->tileCount() >= 1);
     }
 
+    void coldParentFallback_data()
+    {
+        QTest::addColumn<double>("bearing");
+        QTest::newRow("flat") << 0.;
+        QTest::newRow("rotated") << 22.;
+    }
+
+    void coldParentFallback()
+    {
+        QFETCH(double, bearing);
+        class Sparse : public XyzTileSource {
+        public:
+            std::shared_ptr<std::atomic_int> parents = std::make_shared<std::atomic_int>(0);
+            Generator generator() const override
+            {
+                return [count = parents](int z, int x, int y) {
+                    if (z == 0) {
+                        ++*count;
+                        QImage parent(2, 2, QImage::Format_RGB32);
+                        parent.setPixelColor(0, 0, Qt::red);
+                        parent.setPixelColor(1, 0, Qt::green);
+                        parent.setPixelColor(0, 1, Qt::yellow);
+                        parent.setPixelColor(1, 1, Qt::magenta);
+                        return parent;
+                    }
+                    if (x == 1 && y == 1)
+                        return QImage();
+                    QThread::msleep(600);
+                    QImage image(32, 32, QImage::Format_RGB32);
+                    image.fill(Qt::blue);
+                    return image;
+                };
+            }
+        } source;
+        source.memoryCacheEnabled = false;
+        QQuickWindow window;
+        window.resize(100, 100);
+        ExtendedMap map(window.contentItem());
+        map.setSize(window.size());
+        map.setCenter({0, 0});
+        map.setZoomLevel(1);
+        map.setBearing(bearing);
+        map.setSource(&source);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        QTRY_COMPARE(window.grabWindow().pixelColor(25, 25), QColor(Qt::red));
+        const auto preview = window.grabWindow();
+        QCOMPARE(preview.pixelColor(75, 25), QColor(Qt::green));
+        QCOMPARE(preview.pixelColor(25, 75), QColor(Qt::yellow));
+        QCOMPARE(preview.pixelColor(75, 75), QColor(Qt::magenta));
+        QTRY_COMPARE(window.grabWindow().pixelColor(25, 25), QColor(Qt::blue));
+        QCOMPARE(window.grabWindow().pixelColor(75, 75), QColor(Qt::magenta));
+        QCOMPARE(source.parents->load(), 1);
+    }
+
     void bufferedPan_data()
     {
         QTest::addColumn<double>("bearing");
@@ -628,6 +683,8 @@ private slots:
     {
         qmlRegisterType<DemoProvider>("MapDemo", 1, 0, "DemoProvider");
         ReliefSource web, ell;
+        // Opacity comparisons need stable colors, independent of preview timing.
+        web.parentFallback = ell.parentFallback = false;
         ell.setProjection(XyzTileSource::EllipsoidalMercator);
         ReliefSource contours(true);
         contours.setProjection(ReliefSource::EllipsoidalMercator);
