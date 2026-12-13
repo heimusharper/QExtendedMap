@@ -521,14 +521,14 @@ private slots:
         QVERIFY(map && map->findChild<MbTilesSource *>("archive"));
         auto *source = qobject_cast<WmtsTileSource *>(map->source());
         QVERIFY(source && source->matrix(0));
-        source->setUrlTemplate("https://example.org/wmts?request=GetCapabilities&lang=ru");
+        source->setUrlTemplate("https://example.org/wmts?request=GetCapabilities&lang=en");
         QUrlQuery query(source->tileUrl(0, 1, 0));
         QCOMPARE(query.queryItemValue("REQUEST"), "GetTile");
         QCOMPARE(query.queryItemValue("TILEMATRIX"), "level-A");
         QCOMPARE(query.queryItemValue("TILEMATRIXSET"), "geographic");
         QCOMPARE(query.queryItemValue("TILECOL"), "1");
         QCOMPARE(query.queryItemValue("TILEROW"), "0");
-        QCOMPARE(query.queryItemValue("lang"), "ru");
+        QCOMPARE(query.queryItemValue("lang"), "en");
 #ifdef QEM_PROJ
         QTemporaryDir dir;
         QVERIFY(dir.isValid());

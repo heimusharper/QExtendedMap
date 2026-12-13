@@ -454,10 +454,10 @@ Window {
         Image {
             visible: layerA.yandex || layerB.yandex
             anchors.bottom: parent.bottom
-            width: 88; height: 48
+            width: 91; height: 48
             source: "qrc:/examples/yandex.png"
             MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor
-                onClicked: Qt.openUrlExternally("https://yandex.ru/maps/") }
+                onClicked: Qt.openUrlExternally("https://yandex.com/maps/") }
         }
         Rectangle {
             objectName: "osmCredit"

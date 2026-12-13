@@ -1,24 +1,19 @@
 # QExtendedMap
 
-Карта для Qt Quick с поддержкой XYZ, WMTS, растровых MBTiles, GeoTIFF и проекций PROJ.
-Версия 0.7 включает статический QML-модуль, ядро C++, два примера и тесты.
-Qt Location не требуется.
+QExtendedMap is a Qt Quick map component that displays raster layers in different
+coordinate reference systems (CRSs) on the same map. It supports XYZ, WMTS,
+raster MBTiles, GeoTIFF and custom projections through PROJ.
 
-## Сборка
+Version 0.7 includes a C++ core, a static QML module, two examples and tests.
+The project does not require Qt Location.
 
-Нужны CMake 3.21+, компилятор C++20 и Qt 6.8+ с Core, Positioning, Quick,
-Network, Concurrent, Xml и Test. Для запуска демо установите также QML-модули
-QtQuick, QtQuick.Controls.Basic, QtQuick.Dialogs и QtPositioning. Для сборки только ядра задайте `-DQEM_QUICK=OFF`.
-Для модуля Qt Quick нужны заголовки и библиотека SQLite3.
-Для произвольных CRS установите PROJ с заголовками и базой proj.db.
-GeoTIFF включается при наличии PROJ, libtiff и libgeotiff с заголовками
-(в Ubuntu пакеты `libproj-dev`, `libtiff-dev` и `libgeotiff-dev`).
-Для явного включения задайте `-DQEM_PROJ=ON -DQEM_GEOTIFF=ON`.
-При сборке без поддержки GeoTIFF пункт меню скрыт.
-Нестандартный путь к каталогу базы задаётся через `-DQEM_PROJ_DATA=/путь/к/proj`.
-Сборка `-DQEM_PROJ=OFF` оставляет встроенные варианты Меркатора.
-Если Qt установлен вне системных путей, передайте CMake параметр
-`-DCMAKE_PREFIX_PATH=/путь/к/Qt/6.x/gcc_64`.
+## Build and run
+
+Use CMake 3.21 or later, a C++20 compiler and Qt 6.8 or later. The core requires
+Qt Core and Positioning. The Qt Quick module also requires Qt Quick, Network,
+Concurrent, Xml and the SQLite3 library and headers. Install Qt Test for the
+test suite and the QtQuick, QtQuick.Controls.Basic, QtQuick.Dialogs and
+QtPositioning QML modules for the demo.
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
@@ -28,46 +23,60 @@ ctest --test-dir build --output-on-failure
 ./build/map_demo
 ```
 
-Для сборки без Qt Test используйте `-DBUILD_TESTING=OFF`.
-В другом CMake-проекте подключите каталог через `add_subdirectory` и свяжите
-свою цель с `QExtendedMap::Core`.
+Pass these options to the first CMake command as needed.
 
-## Две подложки в одном окне
+| Option | Effect |
+| --- | --- |
+| `-DCMAKE_PREFIX_PATH=/path/to/Qt/6.x/gcc_64` | Locate Qt outside the system search paths. |
+| `-DQEM_QUICK=OFF` | Build without the Qt Quick module and GUI demo. |
+| `-DBUILD_TESTING=OFF` | Skip the tests and the Qt Test dependency. |
+| `-DQEM_PROJ=OFF` | Use only the built-in Mercator projections. |
+| `-DQEM_PROJ_DATA=/path/to/proj` | Point PROJ to the directory containing `proj.db`. |
+| `-DQEM_PROJ=ON -DQEM_GEOTIFF=ON` | Require GeoTIFF support at configure time. |
 
-При обычном запуске демо показывает остров Андрос. Нижний слой A загружает
-OpenStreetMap с непрозрачностью 100%, верхний слой B показывает GeoTIFF
-из проекта Rasterio с непрозрачностью 50%. Вдоль восточного берега по
-снимку проведена приблизительная линия. Девять условных точек расставлены
-с равным шагом по длине линии. Наведите указатель на номер для просмотра
-координат. Кнопка «Back to island» возвращает исходный вид.
+For custom CRSs, install PROJ with its headers and database. GeoTIFF support
+is enabled automatically when PROJ, libtiff and libgeotiff are available with
+their headers. On Ubuntu, install `libproj-dev`, `libtiff-dev` and `libgeotiff-dev`.
+The demo hides the GeoTIFF menu entry when this feature is unavailable.
 
-Для работы без сети запустите `./build/map_demo --offline`. В этом режиме,
-а также без поддержки GeoTIFF, доступны синтетические слои рельефа EPSG:3857
-и высот EPSG:3395 с непрозрачностью 100%. Их общая контрольная точка
-находится на 60° с. ш., 30° в. д.
+To use the core from another CMake project, add the project directory with
+`add_subdirectory` and link your target to `QExtendedMap::Core`.
 
-- Выберите источник для каждой карточки справа. Верхняя карточка соответствует
-  верхнему слою. «Swap layers» меняет порядок, сохраняя настройки A и B.
-- Непрозрачность регулируется от 0 до 100%. При 0% демо скрывает слой и
-  прекращает выбор новых тайлов для него. Ползунки двух слоёв независимы.
-- Тестовые географические объекты общие для обоих слоёв.
-  Их непрозрачность меняется отдельно.
-- Проекция карты выбирается отдельно от проекций источников.
-- «Diagnostics» или `--diagnostics` включает счётчик представленных кадров за
-  секунду, число тайлов и время подготовки геометрии A/B в миллисекундах
-  с учётом ожидания фонового потока. Загрузка изображений в это время не входит.
-  Когда изображение неподвижно, Qt может не выдавать кадры.
+## Compare two layers
+
+By default, the demo opens Andros Island. Layer A shows OpenStreetMap at 100%
+opacity. Layer B overlays a Rasterio GeoTIFF at 50%. Nine sample markers are
+evenly spaced along an approximate outline of the east coast traced from the
+image. Hover over a marker to see its coordinates. **Back to island** restores
+the initial view.
+
+Run `./build/map_demo --offline` to avoid network requests. This mode also
+serves as the default when GeoTIFF support is unavailable. It shows synthetic
+relief in EPSG:3857 and elevation in EPSG:3395, both at 100% opacity. The two
+rasters share a reference point at 60° N, 30° E.
+
+- Select a source in each layer card. The upper card controls the top layer.
+  **Swap layers** reverses the order and preserves both layers' settings.
+- Adjust each **Opacity** slider independently. At 0%, the demo hides that
+  layer and stops selecting new tiles for it.
+- **Map features** controls the opacity of the sample features shared by both layers.
+- **Map projection** changes the view independently of the source projections.
+- **Diagnostics** or `--diagnostics` displays frames presented per second,
+  tile counts and mesh preparation times for A and B in milliseconds. The
+  timings include time waiting for the worker thread and exclude image loading.
+  Qt may stop presenting frames when the view is stationary.
 
 ## GeoTIFF
 
-Запустите `./build/map_demo --geotiff`, чтобы открыть встроенный
-[образец Rasterio](https://github.com/rasterio/rasterio/blob/main/tests/data/RGB.byte.tif)
-в EPSG:32618. Файл `examples/RGB.byte.tif` доступен без интернета,
-[лицензия Rasterio](examples/Rasterio-LICENSE.txt) включена в проект.
-В любом из слоёв A и B выберите «GeoTIFF · File», затем «Open…» для своего
-файла. «Fit to map» центрирует растр и сбрасывает поворот и наклон камеры.
-Для наложения на карту выберите фоновый источник в нижнем слое и измените
-непрозрачность верхнего слоя.
+Run `./build/map_demo --geotiff` to view the bundled
+[Rasterio sample](https://github.com/rasterio/rasterio/blob/main/tests/data/RGB.byte.tif)
+in EPSG:32618 without a basemap. The repository includes the offline file
+`examples/RGB.byte.tif` and the [Rasterio license](examples/Rasterio-LICENSE.txt).
+
+To display your own file, select **GeoTIFF · File** in either layer and click
+**Open…**. **Fit to map** centers the raster, adjusts the zoom and resets
+bearing and tilt. To compare it with a basemap, put the basemap underneath
+and reduce the opacity of the top layer.
 
 ```qml
 import QtQuick
@@ -86,124 +95,127 @@ ExtendedMap {
 }
 ```
 
-`GeoTiffSource` принимает локальные URL и ресурсы `qrc:/`.
-После фонового чтения проверяйте `ready`, `errorString`, `crs`,
-`rasterSize` и `center`. Сигнал `loaded` означает успешное чтение.
-Для геопривязки нужны числовой код EPSG и аффинное преобразование
-внутри файла. Учитываются PixelIsArea и PixelIsPoint. Рендерер делит
-изображение на фрагменты 512×512 и преобразует их в проекцию карты.
+`GeoTiffSource` accepts local file URLs and `qrc:/` resources. It reads the
+file on a worker thread and emits `loaded` on success. Inspect `ready`,
+`errorString`, `crs`, `rasterSize` and `center` for the result.
 
-Читается первое изображение TIFF с ориентацией TopLeft в формате RGBA
-через libtiff. У 8-битных изображений целое значение GDAL_NODATA
-применяется при совпадении всех трёх цветовых каналов. В памяти хранится
-весь декодированный растр до 33 554 432 пикселей и до 16 384 по каждой
-стороне. Потоковое чтение COG, внешние файлы привязки и раскраска числовых
-моделей высот не реализованы.
+The file must contain a numeric EPSG code and an affine transform. The reader
+handles both PixelIsArea and PixelIsPoint registration. The renderer divides
+the raster into 512 × 512 pixel tiles and reprojects them into the map view.
 
-## Сетевые источники демо
+The reader uses libtiff to decode the first TIFF image as RGBA and requires
+TopLeft orientation. For 8-bit images, it makes a pixel transparent when all
+three color channels match the integer `GDAL_NODATA` value. The entire decoded
+raster stays in memory. The limits are 33,554,432 pixels total and 16,384 pixels
+per side. The reader does not support COG streaming, external georeferencing
+files or elevation color mapping.
 
-Чтобы открыть онлайн-карту без ключа,
-выберите любой из восьми публичных источников в слое A или B. Демо использует дисковый
-HTTP-кэш и показывает ссылку на авторов карты в соответствии с
-[правилами сервера тайлов OpenStreetMap](https://operations.osmfoundation.org/policies/tiles/).
+## Online sources in the demo
 
-Ключи для приложения необязательны. Если переменная окружения отсутствует,
-пуста или содержит только пробелы, демо пропускает параметр `key` или `apikey`.
-[Google](https://developers.google.com/maps/documentation/tile/get-api-key) и
-[Яндекс](https://yandex.ru/maps-api/docs/tiles-api/request.html) требуют авторизации.
-Для этих источников передайте ключи через окружение процесса при запуске.
-При отказе сервера демо показывает ошибку и сохраняет выбранный источник.
+The Andros view starts requesting OpenStreetMap tiles at launch. Both layer
+menus offer eight public sources that work without API keys when PROJ is
+available. The demo uses an HTTP disk cache and links to the map contributors
+in accordance with the [OpenStreetMap tile policy](https://operations.osmfoundation.org/policies/tiles/).
 
-При запуске карты Андроса начинаются запросы тайлов OpenStreetMap. Учитывайте тарифы,
-условия лицензии, совмещения данных и атрибуции для своего проекта.
+If an API key environment variable is unset, empty or contains only whitespace,
+the demo omits the `key` or `apikey` parameter.
+[Google](https://developers.google.com/maps/documentation/tile/get-api-key) and
+[Yandex](https://yandex.com/maps-api/docs/tiles-api/request.html) require
+authorization. Set the corresponding variable before launching the demo.
+If a server rejects a request, the demo reports the error and keeps the selected source.
 
-| Пункт меню | Переменная окружения | Проекция |
+| Menu entry | Environment variable | Projection |
 | --- | --- | --- |
-| OpenStreetMap · No key | не нужна | EPSG:3857 |
-| [OpenTopoMap](https://b.opentopomap.org/about) | не нужна | EPSG:3857 |
-| [EOX Sentinel-2 · 2020](https://cloudless.eox.at/license-non-commercial) | не нужна | EPSG:3857 |
-| [NASA MODIS · 3857](https://nasa-gibs.github.io/gibs-api-docs/access-basics/) | не нужна | EPSG:3857 |
-| [OpenRailwayMap](https://wiki.openstreetmap.org/wiki/OpenRailwayMap/API) | не нужна | EPSG:3857 |
-| [OpenSeaMap](https://wiki.openseamap.org/wiki/h%3AEn%3AOpenSeaMap_in_Website) | не нужна | EPSG:3857 |
-| [OSM Deutschland](https://www.openstreetmap.de/) | не нужна | EPSG:3857 |
-| [NASA MODIS · 4326](https://nasa-gibs.github.io/gibs-api-docs/access-advanced-topics/) | не нужна, требуется PROJ | EPSG:4326 |
+| OpenStreetMap · No key | None | EPSG:3857 |
+| [OpenTopoMap](https://b.opentopomap.org/about) | None | EPSG:3857 |
+| [EOX Sentinel-2 · 2020](https://cloudless.eox.at/license-non-commercial) | None | EPSG:3857 |
+| [NASA MODIS · 3857](https://nasa-gibs.github.io/gibs-api-docs/access-basics/) | None | EPSG:3857 |
+| [OpenRailwayMap](https://wiki.openstreetmap.org/wiki/OpenRailwayMap/API) | None | EPSG:3857 |
+| [OpenSeaMap](https://wiki.openseamap.org/wiki/h%3AEn%3AOpenSeaMap_in_Website) | None | EPSG:3857 |
+| [OSM Deutschland](https://www.openstreetmap.de/) | None | EPSG:3857 |
+| [NASA MODIS · 4326](https://nasa-gibs.github.io/gibs-api-docs/access-advanced-topics/) | None (requires PROJ) | EPSG:4326 |
 | Google Maps | `GOOGLE_MAP_TILES_API_KEY` | EPSG:3857 |
 | Yandex · Ellipsoid | `YANDEX_TILES_API_KEY` | EPSG:3395 |
 | Yandex · Sphere | `YANDEX_TILES_API_KEY` | EPSG:3857 |
-| Custom XYZ | `QEM_XYZ_URL` с `{z}`, `{x}`, `{y}` | EPSG:3857 |
+| Custom XYZ | `QEM_XYZ_URL` with `{z}`, `{x}`, `{y}` | EPSG:3857 |
 
-Для сравнения проекций выберите NASA MODIS в обоих слоях с разными EPSG.
-Оба источника показывают снимки Terra за 15 июня 2024 года. Вариант EPSG:4326
-использует WMTS GIBS 250m с тайлами 512×512 и уровнями 0–8. Без PROJ он
-скрыт. Для просмотра железных дорог поверх спутниковой мозаики выберите
-EOX в нижнем слое и OpenRailwayMap в верхнем. OpenSeaMap показывает морские
-знаки, вдали от воды прозрачный слой может быть пустым.
+To compare projections, select the two NASA MODIS entries. Both show Terra
+imagery from June 15, 2024. The EPSG:4326 entry uses the GIBS 250m WMTS
+matrix set with 512 × 512 pixel tiles at levels 0–8. It is hidden without PROJ.
 
-EOX 2020 доступен для некоммерческого использования с указанием авторства
-по CC BY-NC-SA 4.0. OpenRailwayMap допускает небольшую нагрузку при разработке.
-Проверить отдельные тайлы через Qt можно командой
-`QT_QPA_PLATFORM=offscreen QEM_TEST_PUBLIC_TILES=1 ./build/test_quick publicLayers`.
-Обычный запуск тестов не требует доступа к публичным серверам.
+For railways over satellite imagery, put OpenRailwayMap above EOX. OpenSeaMap
+shows nautical marks, so its transparent overlay can appear empty inland.
 
-Для [Google Map Tiles API](https://developers.google.com/maps/documentation/tile/roadmap)
-демо запрашивает сессию roadmap и обновляет её по сроку действия. Атрибуция
-берётся из [данных видимой области](https://developers.google.com/maps/documentation/tile/2d-tiles-overview).
-Формат запросов приведён без действующих ключей.
+EOX 2020 is available for noncommercial use with attribution under CC BY-NC-SA 4.0.
+OpenRailwayMap permits light development traffic. Review each provider's fees,
+licensing, attribution and data combination rules before using these layers.
+
+The regular tests run offline. To fetch and decode one tile per public source
+through Qt, run `QT_QPA_PLATFORM=offscreen QEM_TEST_PUBLIC_TILES=1 ./build/test_quick publicLayers`.
+
+### Google Maps and Yandex
+
+For the [Google Map Tiles API](https://developers.google.com/maps/documentation/tile/roadmap),
+the demo creates a roadmap session, renews it based on its expiry time and
+obtains attribution from [viewport metadata](https://developers.google.com/maps/documentation/tile/2d-tiles-overview).
+The request examples use placeholders for credentials.
 
 ```text
 POST https://tile.googleapis.com/v1/createSession?key={key}
 GET  https://tile.googleapis.com/v1/2dtiles/{z}/{x}/{y}?session={session}&key={key}
 ```
 
-[Яндекс Tiles API](https://yandex.ru/maps-api/docs/tiles-api/request.html)
-использует один адрес для обеих проекций. Для сферы замените
-`wgs84_mercator` на `web_mercator`.
+The [Yandex Tiles API](https://yandex.com/maps-api/docs/tiles-api/request.html)
+uses a single endpoint for both projections. For spherical Mercator, replace
+`wgs84_mercator` with `web_mercator`.
 
 ```text
 https://tiles.api-maps.yandex.ru/v1/tiles/?x={x}&y={y}&z={z}&l=map&lang=en_US&projection=wgs84_mercator&apikey={key}
 ```
 
-Логотип `examples/yandex.png` взят из [комплекта Яндекса для Tiles API](https://yandex.ru/maps-api/docs/tiles-api/index.html).
-Подписи провайдеров размещаются поверх карты независимо от непрозрачности
-тайлов. Перед публикацией проверьте [требования Google](https://developers.google.com/maps/documentation/tile/policies)
-и условия поставщиков. Эти примеры не предоставляют право на данные или бренды.
+The English logo in `examples/yandex.png` comes from the
+[Yandex Tiles API logo package](https://yandex.com/maps-api/docs/tiles-api/index.html).
+Attribution appears above the map and stays legible when you change tile opacity.
+Check [Google's policies](https://developers.google.com/maps/documentation/tile/policies)
+and each provider's terms before publishing. These examples grant no rights
+to third-party imagery or brands.
 
-### Кэш и временная подложка
+### Caching and parent tiles
 
-Для встроенных Google и Яндекса отключены дисковый кэш и удержание тайлов
-в кэше после вывода. Для своего XYZ можно явно
-установить `QEM_XYZ_DISK_CACHE=1`, если это допускает поставщик. Дисковый
-кэш Qt сохраняет адреса запросов, поэтому не включайте его для URL с секретами.
+The built-in Google and Yandex sources disable disk caching and do not retain
+tiles in the memory cache after display. For a custom XYZ source, set
+`QEM_XYZ_DISK_CACHE=1` only if the provider permits it. Qt stores request URLs
+in its disk cache. Leave disk caching off for URLs that contain secrets.
 
-В библиотеке `diskCacheEnabled` по умолчанию выключен. При включении источники
-используют общий HTTP-кэш до 128 МиБ в `QStandardPaths::CacheLocation/qem-tiles`.
+The library defaults to `diskCacheEnabled: false`. Sources that enable disk
+caching share a 128 MiB HTTP cache in `QStandardPaths::CacheLocation/qem-tiles`.
 
-При `parentFallback: true` (по умолчанию) на время загрузки тайла XYZ
-слой показывает соответствующую четверть тайла уровня `z - 1`. Если этого
-тайла нет в памяти, слой запрашивает его один раз для группы дочерних тайлов.
-Пока он загружается, можно увидеть фрагмент из кэша до трёх уровней выше.
-Точный тайл заменяет подложку сразу после загрузки. При ошибке загрузки
-подложка остаётся, а слой отправляет `tileError`. Подстановка работает
-и при `memoryCacheEnabled: false`. Чтобы исключить дополнительные запросы,
-укажите `parentFallback: false`. Для явных матриц WMTS подстановка отключена.
+With `parentFallback: true` (the default), a pending XYZ tile shows the
+corresponding quarter of the tile at `z - 1`. If the parent is missing from
+memory, the layer requests it once for all siblings. While waiting, it can
+display a cached ancestor up to three levels above the requested tile.
+The requested tile replaces the preview as soon as it arrives. On failure,
+the layer keeps the preview and emits `tileError`.
 
-Доступ к базовому слою карты даёт `map.baseLayer`,
-для дополнительных слоёв используйте их собственные `opacity` и `visible`.
+Parent fallback works with `memoryCacheEnabled: false`. Set `parentFallback: false`
+to avoid additional requests. Explicit WMTS matrices disable this feature.
+Use `map.baseLayer` to access the base layer and each additional layer's
+`opacity` and `visible` properties to control it separately.
 
-## Перспективная камера
+## Perspective camera
 
-Для сравнения Web Mercator и UTM с поворотом 26° и наклоном 42° запустите
-`./build/map_demo --perspective --utm`. Для сборки без PROJ уберите `--utm`.
+Run `./build/map_demo --perspective --utm` to compare Web Mercator and UTM
+with a bearing of 26° and a tilt of 42°. Omit `--utm` when building without PROJ.
 
-| Управление | Действие |
+| Control | Action |
 | --- | --- |
-| Левая кнопка и движение | Перемещение карты с привязкой к точке захвата |
-| Правая кнопка и движение по горизонтали | Поворот |
-| Правая кнопка и движение по вертикали | Наклон |
-| Колесо | Масштабирование относительно курсора |
-| «Perspective» / «Top view» | Предустановка камеры / сброс обоих углов |
+| Left-drag | Pan while keeping the grabbed location under the cursor |
+| Right-drag horizontally | Rotate |
+| Right-drag vertically | Tilt |
+| Mouse wheel | Zoom around the cursor |
+| **Perspective** / **Top view** | Apply the camera preset or reset both angles |
 
-Камера общая для всех слоёв. В QML углы задаются свойствами карты.
+All layers share a camera. Set the camera angles on the map in QML.
 
 ```qml
 ExtendedMap {
@@ -216,19 +228,19 @@ ExtendedMap {
 }
 ```
 
-`bearing` задаёт азимут в градусах по часовой стрелке от севера и приводится
-к диапазону [0, 360). `tilt` отсчитывается от вертикали и ограничен
-диапазоном 0–60°. Вертикальный угол обзора фиксирован на 45°. Карта лежит
-на плоскости без высот. Линии, полигоны и окружности следуют перспективе,
-маркеры сохраняют экранный размер и ориентацию. Точка за камерой даёт
-невалидный результат `fromCoordinate`. У границы покрытия центр ограничен
-допустимыми широтами, поэтому привязка курсора там может нарушаться.
+`bearing` is measured clockwise from north and normalized to [0°, 360°).
+`tilt` is measured from the vertical and clamped to 0–60°. The vertical field
+of view is fixed at 45°. The map is a flat plane without terrain elevation.
+Lines, polygons and circles follow the perspective transform. Markers keep
+their screen size and orientation. For points behind the camera,
+`fromCoordinate` returns an invalid result. Near a coverage limit, latitude
+clamping may prevent the camera from keeping the cursor anchored.
 
-## Проекция карты через PROJ
+## Map projections with PROJ
 
-В меню «Map projection» доступны EPSG:3857, EPSG:3395 и при включённом PROJ
-EPSG:32636. Можно сразу запустить `./build/map_demo --utm`. Для этого
-примера выбран центр 60° с. ш., 30° в. д. на западной границе зоны 36N.
+**Map projection** offers EPSG:3857 and EPSG:3395. With PROJ enabled, the
+Andros demo also offers EPSG:32618 (UTM zone 18N). Run `./build/map_demo --utm`
+to open EPSG:32636 at 60° N, 30° E on the western edge of UTM zone 36N.
 
 ```qml
 ExtendedMap {
@@ -245,39 +257,41 @@ ExtendedMap {
 }
 ```
 
-Непустое `crs` имеет приоритет над `projection`. Пустая строка возвращает
-встроенную проекцию. При неизвестной системе или недопустимом текущем центре
-остаётся прежняя проекция и отправляется `crsError`. Задавайте центр в
-области применения выбранной CRS. Нормализация осей в
-[PROJ](https://proj.org/en/stable/development/quickstart.html) даёт порядок
-X, Y (для географической системы — долгота, широта). В QGeoCoordinate
-по-прежнему передавайте широту первой.
+A nonempty `crs` takes precedence over `projection`. Set `crs` to an empty
+string to return to the built-in projection. If the CRS is unknown or the
+current center cannot be projected, the map retains its previous projection
+and emits `crsError`. Choose a center within the CRS's area of use.
 
-`baseResolution` задаёт единицы CRS на логический пиксель при z = 0 только
-для пользовательской проекции. Для метров по умолчанию используется
-156543,033928. В демо взято вдвое меньше для близкого к Меркатору масштаба
-на широте 60°. Для EPSG:4326 можно задать 360 / 256 градусов на пиксель.
-Повтор мира у пользовательских проекций отключён.
+[PROJ](https://proj.org/en/stable/development/quickstart.html) normalizes axes
+to X, Y order, which means longitude then latitude for geographic coordinates.
+Pass latitude first when constructing a `QGeoCoordinate`.
 
-### Локальные MBTiles
+For custom projections, `baseResolution` sets the number of CRS units per
+logical pixel at zoom level 0. The default is 156543.033928 for a metric CRS.
+The demo halves this value to approximate the Mercator scale at 60° N.
+For EPSG:4326, use `360 / 256` degrees per pixel. Custom projections disable
+horizontal world repetition.
 
-`MbTilesSource.file` принимает локальный URL. SQLite открывается в режиме
-чтения. Запрос читает `tile_data` из таблицы или представления `tiles` и
-преобразует строку XYZ в TMS по формуле `2^z − 1 − y`. Поддерживаются
-растровые изображения, декодируемые Qt, например PNG и JPEG.
-Векторные PBF, автоматическая настройка по метаданным и создание архивов
-не поддерживаются. Задайте предел масштаба для своего архива.
-Ошибки чтения или декодирования приходят через `tileError`.
+### Local MBTiles
+
+Set `MbTilesSource.file` to a local URL. The reader opens SQLite in read-only
+mode, retrieves `tile_data` from the `tiles` table or view and converts XYZ
+rows to TMS rows using `2^z − 1 − y`. It supports raster formats that Qt can
+decode, including PNG and JPEG. Set the maximum zoom level for your archive.
+The reader does not support vector PBF, automatic configuration from metadata
+or archive creation. Read and decode errors trigger `tileError`.
 
 ### WMTS 1.0.0
 
-Для загрузки параметров из документа GetCapabilities передайте URL сервиса
-или файла XML. Запрос выполняется асинхронно. Если не заданы `layer` и
-`matrixSet`, берётся первая подходящая пара. Для REST используется ResourceURL,
-для KVP — адрес GetTile. Уровни сортируются по убыванию разрешения в единицах
-карты на пиксель. Поддержаны EPSG:4326 с порядком широта–долгота, CRS84 и
-проекции EPSG с осями X/Y в метрах. Ограничения TileMatrixSetLimits,
-нестандартные оси и дополнительные измерения сервиса не обрабатываются.
+Pass a service URL or XML file URL to `loadCapabilities` to read a
+GetCapabilities document asynchronously. If you omit `layer` and `matrixSet`,
+the reader selects the first compatible pair. It uses ResourceURL for REST
+and the GetTile endpoint for KVP. Levels are sorted by decreasing map units
+per pixel, from coarse to fine.
+
+The reader handles EPSG:4326 in latitude–longitude order, CRS84 and projected
+EPSG systems with X/Y axes in meters. It ignores TileMatrixSetLimits,
+nonstandard axes and additional service dimensions.
 
 ```qml
 RasterTileLayer {
@@ -289,8 +303,9 @@ RasterTileLayer {
 }
 ```
 
-Можно также передать параметры вручную. Пример задаёт две прямоугольные матрицы
-в градусах. Замените URL, идентификаторы и параметры данными своего сервиса.
+You can also configure a source manually. This example defines two rectangular
+matrices in degrees. Replace the URL, identifiers and grid parameters with
+those of your service.
 
 ```qml
 RasterTileLayer {
@@ -311,53 +326,56 @@ RasterTileLayer {
 }
 ```
 
-- Для базового URL формируется запрос GetTile (KVP). Для REST используйте
-  шаблон с `{TileMatrix}`, `{TileRow}`, `{TileCol}` и при необходимости
-  `{TileMatrixSet}`, `{Layer}`, `{Style}`.
-- Матрицы идут в порядке уровней карты, начиная с нуля. Значение `id` передаётся
-  как идентификатор уровня. После последнего уровня тайлы увеличиваются.
-- `originX`, `originY` — северо-западный угол в нормализованном порядке X, Y.
-  `resolution` задаётся в единицах CRS на пиксель. Можно отдельно указать
-  `resolutionY`, `tileWidth` и `tileHeight` (по умолчанию 256 × 256).
-- При пустых `crs` и `matrices` используется стандартная сетка XYZ
-  с числовыми идентификаторами. При заданном `crs` укажите матрицы.
-  CRS источника независима от CRS вида.
+- A base URL produces a GetTile KVP request. For REST, use a template with
+  `{TileMatrix}`, `{TileRow}` and `{TileCol}`. Optional placeholders include
+  `{TileMatrixSet}`, `{Layer}` and `{Style}`.
+- List matrices in map zoom order, starting at zero. Each `id` identifies a
+  matrix in requests. Above the last level, the renderer enlarges its tiles.
+- `originX` and `originY` specify the northwest corner in normalized X, Y order.
+  Set `resolution` in CRS units per pixel. Override `resolutionY`, `tileWidth`
+  and `tileHeight` as needed. Tiles default to 256 × 256 pixels.
+- Leaving both `crs` and `matrices` empty selects the standard XYZ grid with
+  numeric identifiers. If you provide a `crs`, also specify the matrices.
+  The source CRS is independent of the view CRS.
 
-### Буфер при перемещении
+### Offscreen tiles while panning
 
-Каждый растровый слой сначала запрашивает тайлы видимой области, затем
-запас по всем четырём сторонам. Для XYZ это 256 логических пикселей
-на целых уровнях с увеличением при дробном масштабе. Для явных матриц
-WMTS используется размер тайла матрицы. Счётчик тайлов включает запас.
-При повороте буфер входит и в сетку OpenGL, и в программный кадр.
-При наклоне верхний запас ограничен половиной расстояния до горизонта.
-Если сетка с запасом превышает лимит в 512 тайлов, слой строит сетку
-только для видимой области.
+Each raster layer requests visible tiles first, then a margin on all four
+sides. For XYZ, the margin is 256 logical pixels at integer zoom levels and
+grows with fractional zoom. Explicit WMTS grids use the matrix tile size.
+The tile counter includes the margin.
 
-### Адаптивная сетка
+During rotation, both the OpenGL mesh and the software frame include the
+margin. When tilted, the upper margin is limited to half the distance to the
+horizon. If the buffered mesh exceeds 512 tiles, the layer rebuilds it for
+the visible area alone.
 
-Для поворота, наклона, пользовательских CRS и явных матриц WMTS фоновый
-поток переводит узлы экранной сетки в координаты тайлов. При совпадении
-систем координат используются координаты плоскости напрямую. Проверяются
-середины рёбер и диагонали. Если отклонение от линейной интерполяции больше
-0,2 пикселя исходного растра по любой оси или сторона ячейки больше 96
-логических пикселей, ячейка делится на четыре части. Разбиение ограничено
-глубиной 16 и размером ячейки в один экранный пиксель. Порог относится к
-проверяемым точкам и не гарантирует такую точность во всём изображении.
+### Adaptive mesh
 
-Треугольники обрезаются по границам тайлов. В графическом режиме Qt Quick
-для каждого тайла строится `QSGGeometryNode` с текстурой и линейной
-фильтрацией. В режиме `QT_QUICK_BACKEND=software` процессор рисует ту же
-сетку методом ближайшего соседа. Во время движения камера преобразует
-предыдущий кадр до готовности новой сетки. Незагруженные тайлы и участки
-вне покрытия прозрачны. При запросе более 512 тайлов на слой за кадр
-приходит `tileError`. Проверьте соответствие уровней и разрешений.
+For rotation, tilt, custom CRSs and explicit WMTS matrices, a worker thread
+maps screen grid vertices to tile coordinates. When the CRSs match, it uses
+the projected coordinates directly.
 
-## Объекты карты
+The algorithm checks the midpoints of the edges and diagonal. It splits a
+cell into four if the deviation from linear interpolation exceeds 0.2 source
+pixels on either axis or a side exceeds 96 logical pixels. Subdivision stops
+at depth 16 or a cell size of one screen pixel. The error threshold applies
+only to sampled points. Other parts of the image may have larger errors.
 
-Размещайте объекты непосредственно внутри `ExtendedMap`. Координаты задаются
-в градусах WGS84. Размеры маркера, смещение точки привязки и ширина линии
-измеряются в логических пикселях. Радиус окружности задаётся в метрах.
+The renderer clips triangles at tile boundaries. With hardware acceleration,
+Qt Quick uses one textured `QSGGeometryNode` per tile with linear filtering.
+With `QT_QUICK_BACKEND=software`, the CPU rasterizes the same mesh using
+nearest-neighbor sampling. While the camera moves, the renderer transforms
+the previous frame until the next mesh is ready. Missing tiles without a
+preview and areas outside coverage are transparent. If the visible mesh
+requires more than 512 tiles per layer per frame, the layer emits `tileError`.
+Check the matrix levels and resolutions.
+
+## Map features
+
+Place map features directly inside `ExtendedMap`. Use WGS84 coordinates in
+degrees. Marker dimensions, anchor offsets and line widths are in logical
+pixels. Circle radii are in meters.
 
 ```qml
 MapQuickItem {
@@ -393,22 +411,22 @@ MapCircle {
 }
 ```
 
-- Маркер сохраняет экранный размер и привязывается к ближайшей копии мира.
-- Линии и полигоны соединяют вершины прямыми на плоскости карты через
-  кратчайший интервал долготы. Полигон замыкается автоматически. Поддерживается
-  один внешний контур без отверстий. Пустой или невалидный путь скрывает объект.
-- Точки окружности рассчитываются на сфере через
-  `QGeoCoordinate::atDistanceAndAzimuth` и затем проецируются на карту.
-  Окружности, включающие полюс, и радиусы ≤ 0 не отображаются.
-- Для фигур используется `QQuickPaintedItem` с областью рисования, ограниченной
-  видимой частью объекта. Маркеры принимают произвольный визуальный компонент
-  Qt Quick. Порядок задаётся свойством `z` и порядком объявления.
+- Markers keep their screen size and attach to the nearest copy of the world.
+- Lines and polygons connect vertices with straight segments in the map plane,
+  taking the shortest longitude interval. Polygons close automatically and
+  support a single outer ring without holes. Empty or invalid paths hide the feature.
+- Circles use `QGeoCoordinate::atDistanceAndAzimuth` to calculate points on a
+  sphere before projecting them. Circles containing a pole or with a radius
+  of zero or less are hidden.
+- Shapes use `QQuickPaintedItem` and restrict painting to the visible area.
+  Markers accept any Qt Quick visual item. The `z` property and declaration
+  order determine stacking.
 
-## Подключение XYZ
+## Connect an XYZ source
 
-Свяжите приложение с `QExtendedMap` и `QExtendedMapplugin`. Для статической
-регистрации см. `Q_IMPORT_QML_PLUGIN` в [examples/main.cpp](examples/main.cpp).
-В шаблоне ниже замените адрес на URL своего сервера.
+Link your application to `QExtendedMap` and `QExtendedMapplugin`. For static
+registration, see `Q_IMPORT_QML_PLUGIN` in [examples/main.cpp](examples/main.cpp).
+Replace the template URL with your own tile server.
 
 ```qml
 import QtQuick
@@ -428,12 +446,12 @@ ExtendedMap {
 }
 ```
 
-## Несколько растровых слоёв
+## Multiple raster layers
 
-Укажите проекцию вида через `ExtendedMap.projection`. Если её не задать, карта
-использует проекцию базового `source`, а при его отсутствии — Web Mercator.
-Вложенные слои не меняют проекцию вида. Каждый источник задаёт собственную
-проекцию. Слой должен быть непосредственным потомком карты.
+Set the view projection with `ExtendedMap.projection`. If you omit it, the map
+uses the projection of the base `source`, falling back to Web Mercator when
+there is no base source. Each additional layer must be a direct child of the
+map. Its source defines its own projection without changing the view.
 
 ```qml
 import QtQuick
@@ -462,58 +480,63 @@ ExtendedMap {
 }
 ```
 
-- Базовый слой имеет `z: -1`. При одинаковом `z` порядок задаётся порядком
-  объявления. Используйте `opacity` для смешивания и `visible: false`, чтобы
-  приостановить выбор новых тайлов. Ошибки дополнительных слоёв приходят
-  через их собственный сигнал `tileError`.
-- По умолчанию используется квадратная сетка XYZ с 2^z тайлами по каждой оси,
-  256 логическими пикселями на тайл и началом на северо-западе. Индекс X
-  повторяется при переходе через антимеридиан. Верхний предел масштаба карты
-  определяется базовым источником либо равен 24 без него. Выше
-  `maximumZoomLevel` дополнительного источника его тайлы увеличиваются.
-- На каждый слой предусмотрено до шести одновременных заданий, фоновое
-  декодирование и 32 МиБ кэша в памяти плюс видимые тайлы. Дисковый кэш включается отдельно.
-- При нулевых углах для стандартных сеток есть быстрый путь в обоих направлениях между EPSG:3857 и
-  EPSG:3395. При совпадении проекций тайл выводится одним прямоугольником.
-  Для разных проекций меняется только Y. Алгоритм проверяет отклонение от
-  линейной интерполяции на ¼, ½ и ¾ высоты и делит полосу пополам, если
-  отклонение больше 0,125 логического пикселя (до 16 уровней разбиения).
-  Полосы одного тайла используют общую текстуру. Порог разбиения не учитывает
-  точность исходного растра и округление при отрисовке.
+- The base layer has `z: -1`. Declaration order breaks ties between layers
+  with the same `z`. Use `opacity` to blend layers and `visible: false` to
+  suspend tile selection. Each additional layer emits its own `tileError`.
+- The default square XYZ grid has `2^z` tiles along each axis, 256 logical
+  pixels per tile and a northwest origin. X wraps across the antimeridian.
+  The base source determines the maximum map zoom, which defaults to 24
+  without a base source. Above an additional source's `maximumZoomLevel`,
+  the renderer enlarges tiles from its highest available level.
+- Each layer supports up to six concurrent jobs, background decoding and a
+  32 MiB memory cache in addition to the visible tiles. Enable disk caching
+  separately.
+- At zero bearing and tilt, standard grids use a fast path between EPSG:3857
+  and EPSG:3395 in either direction. Matching projections use one rectangle
+  per tile. When projections differ, only Y changes. The algorithm checks
+  linear interpolation at one quarter, one half and three quarters of the
+  strip height. It bisects the strip if the deviation exceeds 0.125 logical
+  pixels, up to 16 levels deep. Strips from the same tile share a texture.
+  This threshold excludes source raster errors and rendering roundoff.
 
-## Проверка смещения
+## Check the Mercator offset
 
-Пример сравнивает два варианта Меркатора на одинаковой квадратной сетке
-с началом на северо-западе, размером мира 2π × 6378137 м и тайлами 256 × 256.
-При z = 10 на 60° северной широты EPSG:3857 даёт строку 297,
-а EPSG:3395 даёт строку 298. Разница по экранной оси Y составляет +242,287 px.
-На экваторе она равна нулю. Значения зависят от сетки конкретного поставщика.
+Run `./build/compare_projections` to compare both Mercator models on the same
+square grid. It uses a northwest origin, a world width of 2π × 6,378,137 meters
+and 256 × 256 pixel tiles. At zoom 10 and 60° N, EPSG:3857 selects row 297
+and EPSG:3395 selects row 298. The screen Y offset is +242.287 pixels.
+At the equator it is zero. Actual offsets depend on the provider's grid.
 
-## Координаты и границы
+## Coordinates and boundaries
 
-- `QGeoCoordinate` хранит широту и долготу в градусах WGS84. Высота игнорируется.
-- `MapProjection` переводит географические координаты в плоскость и обратно.
-  `Mercator::Model::Web` соответствует формулам EPSG:3857, `Ellipsoidal` — EPSG:3395.
-  Оси X и Y направлены на восток и север. Единицы обеих проекций — метры.
-  Полюса исключены. Область покрытия задаёт источник отдельно от формул проекции.
-  При ошибке forward возвращает std::nullopt, inverse — невалидную QGeoCoordinate.
-- `MapTransform` хранит снимок камеры. До наклона разрешение равно базовому
-  разрешению, делённому на 2 в степени zoomLevel. Пиксели логические, начало
-  вверху слева. bearing задаётся в градусах по часовой стрелке от севера.
-  fromCoordinate выбирает ближайшую копию мира, projectedToScreen сохраняет
-  переданную копию. Координаты за экраном не обрезаются.
-- `TileMatrix` описывает один уровень источника. Столбцы идут вправо, строки вниз.
-  Северная и западная границы входят в тайл, южная и восточная исключены.
-  bounds возвращает прямоугольник с минимальными X и Y и положительными размерами.
-  Автоматического повторения индексов нет.
+- `QGeoCoordinate` stores WGS84 latitude and longitude in degrees. The map
+  ignores altitude.
+- `MapProjection` converts between geographic and projected coordinates.
+  `Mercator::Model::Web` uses the EPSG:3857 formulas and `Ellipsoidal` uses
+  EPSG:3395. X increases eastward and Y northward, both in meters. The poles
+  are excluded. Each source defines its own coverage independently of the
+  projection formulas. On failure, `forward` returns `std::nullopt` and
+  `inverse` returns an invalid `QGeoCoordinate`.
+- `MapTransform` stores a camera snapshot. Before tilt, the resolution is
+  `baseResolution / 2^zoomLevel`. The screen origin is at the top left and
+  coordinates use logical pixels. `bearing` is measured clockwise from north.
+  `fromCoordinate` selects the nearest world copy. `projectedToScreen`
+  preserves the supplied copy. Offscreen coordinates remain unclipped.
+- `TileMatrix` describes one source level. Columns increase to the right and
+  rows increase downward. Each tile includes its north and west edges and
+  excludes its south and east edges. `bounds` returns a rectangle with minimum
+  X and Y and positive dimensions. The matrix does not wrap indices automatically.
 
-## Источник и камера с разными проекциями
+## Different source and camera projections
 
-Для выбора тайла переведите точку экрана в WGS84 через `view.toCoordinate`,
-затем в проекцию источника через `source.forward` и передайте результат
-в `grid.tileAt`. Для вывода точки тайла используйте обратную цепочку
-`source.inverse` → `view.fromCoordinate`. Проверяйте успешность каждого шага.
-Тест `sourceAndView` показывает это для центра карты. Тест `httpTiles` проверяет номера строк
-в HTTP-запросах через локальный сервер, без обращения к внешним поставщикам.
+To find the tile under a screen point, convert the point to WGS84 with
+`view.toCoordinate`, project it into the source CRS with `source.forward`
+and pass the result to `grid.tileAt`. To display a point from the tile,
+apply `source.inverse` followed by `view.fromCoordinate`. Check each result
+before continuing.
 
-Лицензия приведена в [LICENSE](LICENSE).
+The `sourceAndView` test demonstrates the conversion at the map center.
+The `httpTiles` test checks row numbers in HTTP requests using a local server
+without contacting external providers.
+
+See [LICENSE](LICENSE) for the project license.
