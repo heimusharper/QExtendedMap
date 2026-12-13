@@ -26,7 +26,6 @@ Window {
     }
     function showGeoTiff() {
         layerB.strength = 0
-        isolines.value = 0
         objects.value = 0
         layerA.showRaster()
     }
@@ -265,24 +264,23 @@ Window {
         LayerControl {
             id: layerB; letter: "B"; width: parent.width; above: !root.swapped
             y: above ? 49 : 226
-            demoSource: ellipsoidSource; demoName: "Демо · высоты"; strength: 0.5
+            demoSource: ellipsoidSource; demoName: "Демо · высоты"; strength: 1
         }
-        Fade { id: isolines; objectName: "fadeLines"; y: 412; title: "Изолинии"; width: parent.width; value: 0.62 }
-        Fade { id: objects; objectName: "fadeObjects"; y: 469; title: "Объекты"; width: parent.width }
+        Fade { id: objects; objectName: "fadeObjects"; y: 412; title: "Объекты"; width: parent.width }
         Text {
-            y: 536; text: "Проекция карты"
+            y: 479; text: "Проекция карты"
             font.pixelSize: 14; font.bold: true; color: "#173d40"
         }
         Selector {
             id: target
-            y: 560; width: parent.width
+            y: 503; width: parent.width
             model: projAvailable ? ["EPSG:3857 · сфера", "EPSG:3395 · эллипсоид", "EPSG:32636 · UTM 36N"]
                                  : ["EPSG:3857 · сфера", "EPSG:3395 · эллипсоид"]
             currentIndex: root.utm && projAvailable ? 2 : 0
         }
         Text {
-            y: 618; visible: parent.height > 648
-            text: "Изолинии и объекты — тестовые данные."
+            y: 561; visible: parent.height > 591
+            text: "Объекты — тестовые данные."
             font.pixelSize: 13; color: "#47656a"
         }
     }
@@ -314,13 +312,6 @@ Window {
             }
             readonly property var start: QtPositioning.coordinate(59.916, 29.76)
             readonly property var finish: QtPositioning.coordinate(60.075, 30.195)
-            RasterTileLayer {
-                id: contours
-                objectName: "contourLayer"
-                source: contourSource
-                opacity: isolines.value
-                visible: opacity > 0
-            }
             MapPolygon {
                 opacity: objects.value
                 visible: root.overlays

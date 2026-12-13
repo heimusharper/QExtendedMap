@@ -785,11 +785,8 @@ private slots:
         // Opacity comparisons need stable colors, independent of preview timing.
         web.parentFallback = ell.parentFallback = false;
         ell.setProjection(XyzTileSource::EllipsoidalMercator);
-        ReliefSource contours(true);
-        contours.setProjection(ReliefSource::EllipsoidalMercator);
         QQmlApplicationEngine engine;
         engine.rootContext()->setContextProperty("projAvailable", qem::ProjProjection::available);
-        engine.rootContext()->setContextProperty("contourSource", &contours);
         engine.rootContext()->setContextProperty("webSource", &web);
         engine.rootContext()->setContextProperty("ellipsoidSource", &ell);
         engine.load(QUrl("qrc:/examples/Main.qml"));
@@ -810,7 +807,7 @@ private slots:
         const auto center = map->mapToScene(map->boundingRect().center()).toPoint();
         QTRY_COMPARE(window->grabWindow().pixelColor(center), QColor("#d64a2f"));
         QCOMPARE(a->opacity(), 1.);
-        QCOMPARE(b->opacity(), .5);
+        QCOMPARE(b->opacity(), 1.);
         // Wait for both images, then prove stacking by sampling the same map pixel.
         const auto pixel = [&] { return window->grabWindow().pixelColor(center + QPoint(40, 35)); };
         fadeB->setProperty("value", 0.);
@@ -830,9 +827,12 @@ private slots:
         fadeA->setProperty("value", 0.);
         QTRY_COMPARE(pixel(), upper);
         fadeA->setProperty("value", 1.);
-        auto *lines = window->findChild<QQuickItem *>("fadeLines");
-        QVERIFY(lines && lines->setProperty("value", .25));
-        QCOMPARE(map->findChild<RasterTileLayer *>("contourLayer")->opacity(), .25);
+        fadeB->setProperty("value", .5);
+        fadeA->setProperty("value", 0.);
+        QVERIFY(!a->isVisible());
+        QCOMPARE(b->opacity(), .5);
+        fadeA->setProperty("value", 1.);
+        QCOMPARE(b->opacity(), .5);
         auto *selector = window->findChild<QQuickItem *>("providerB");
         QVERIFY(selector);
         for (auto *name : {"providerA", "providerB"}) {

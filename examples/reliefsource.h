@@ -7,13 +7,12 @@
 // Synthetic relief evaluated at pixel centers in geographic coordinates.
 class ReliefSource : public qem::XyzTileSource {
 public:
-    explicit ReliefSource(bool contours = false) : contours(contours) {}
     Generator generator() const override
     {
         using qem::Mercator;
         const Mercator crs(projection() == WebMercator ? Mercator::Model::Web
                                                        : Mercator::Model::Ellipsoidal);
-        return [crs, contours = contours, heights = projection() == EllipsoidalMercator](int z, int x, int y) {
+        return [crs, heights = projection() == EllipsoidalMercator](int z, int x, int y) {
             const double pixels = std::ldexp(256., z);
             const double step = *crs.horizontalPeriod() / pixels;
             const double half = *crs.horizontalPeriod() / 2;
@@ -32,29 +31,12 @@ public:
                         + .46*std::cos(2*u + 3*v) + .21*std::sin(5*u - 4*v)
                         + .09*std::cos(13*u + 9*v) + .04*std::sin(23*v - 17*u);
                     const double level = 3.2 + h * 2.35;
-                    if (contours) {
-                        // Transparent isolines follow the color breaks in the base raster.
-                        const double distance = std::min(std::abs(level - 3), std::abs(level - 6));
-                        const double thickness = qBound(.025, 18000. / pixels, .18);
-                        line[i] = level > .5 && level < 8.5 && distance < thickness
-                            ? 0xff20505b : 0;
-                    } else {
-                        line[i] = (heights ? elevations : colors)[qBound(0, int(level), 8)];
-                    }
+                    line[i] = (heights ? elevations : colors)[qBound(0, int(level), 8)];
                 }
             }
             const auto ref = *crs.forward({60, 30});
             const QPointF mark((ref.x()+half)/step - 256.*x, (half-ref.y())/step - 256.*y);
             QPainter painter(&image);
-            if (contours) {
-                // Leave the raster's reference dot unobstructed.
-                painter.setCompositionMode(QPainter::CompositionMode_Clear);
-                painter.setPen(Qt::NoPen);
-                painter.setBrush(Qt::black);
-                painter.drawEllipse(mark, 11, 11);
-                painter.end();
-                return image;
-            }
             painter.setPen(QColor(21, 60, 72, 90));
             painter.drawLine(0, 0, 255, 0);
             painter.drawLine(0, 0, 0, 255);
@@ -68,6 +50,4 @@ public:
             return image;
         };
     }
-private:
-    const bool contours;
 };
