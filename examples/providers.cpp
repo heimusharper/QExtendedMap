@@ -16,9 +16,9 @@ struct PublicLayer {
     bool geographic = false;
 };
 const QString osm = "<a href='https://www.openstreetmap.org/copyright'>© OpenStreetMap contributors</a>";
-const QString nasa = "<a href='https://worldview.earthdata.nasa.gov/'>NASA EOSDIS GIBS · Terra MODIS · 15.06.2024</a>";
+const QString nasa = "<a href='https://worldview.earthdata.nasa.gov/'>NASA EOSDIS GIBS · Terra MODIS · 15 Jun 2024</a>";
 const QList<PublicLayer> layers = {
-    {"OpenStreetMap · без ключа", "https://tile.openstreetmap.org/{z}/{x}/{y}.png", 19, osm},
+    {"OpenStreetMap · No key", "https://tile.openstreetmap.org/{z}/{x}/{y}.png", 19, osm},
     {"OpenTopoMap", "https://a.tile.opentopomap.org/{z}/{x}/{y}.png", 17,
      osm + ", SRTM · <a href='https://opentopomap.org/about'>© OpenTopoMap (CC BY-SA)</a>"},
     {"EOX Sentinel-2 · 2020", "https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2020_3857/default/g/{z}/{y}/{x}.jpg", 14,
@@ -93,7 +93,7 @@ void DemoProvider::select(int choice, qem::ExtendedMap *map)
     if (mode >= firstPublic) {
         const auto entry = layers.value(mode - firstPublic);
         if (entry.url.isEmpty() || (entry.geographic && !qem::ProjProjection::available))
-            return report("Источник недоступен");
+            return report("Source unavailable");
         setMaximumZoomLevel(entry.maxZoom);
         if (entry.geographic) {
             crs = "EPSG:4326";
@@ -113,7 +113,7 @@ void DemoProvider::select(int choice, qem::ExtendedMap *map)
     if (mode == 4) {
         const auto pattern = qEnvironmentVariable("QEM_XYZ_URL");
         if (!pattern.contains("{x}") || !pattern.contains("{y}") || !pattern.contains("{z}"))
-            return report("Задайте QEM_XYZ_URL с {z}, {x}, {y}");
+            return report("Set QEM_XYZ_URL with {z}, {x}, {y}");
         setUrlTemplate(pattern);
         return;
     }
@@ -148,7 +148,7 @@ QUrl DemoProvider::tileUrl(int z, int x, int y) const
         query.addQueryItem("y", QString::number(y));
         query.addQueryItem("z", QString::number(z));
         query.addQueryItem("l", "map");
-        query.addQueryItem("lang", "ru_RU");
+        query.addQueryItem("lang", "en_US");
         query.addQueryItem("projection", mode == 2 ? "wgs84_mercator" : "web_mercator");
         if (!key.isEmpty())
             query.addQueryItem("apikey", key);
@@ -159,14 +159,14 @@ QUrl DemoProvider::tileUrl(int z, int x, int y) const
 
 void DemoProvider::createSession()
 {
-    report("Google Maps · создание сессии…");
+    report("Google Maps · Starting session…");
     QUrl url("https://tile.googleapis.com/v1/createSession");
     if (!key.isEmpty())
         url.setQuery(QUrlQuery{{"key", key}});
     QNetworkRequest req(url);
     req.setTransferTimeout(15000);
     req.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
-    auto *reply = network->post(req, R"({"mapType":"roadmap","language":"ru","region":"RU"})");
+    auto *reply = network->post(req, R"({"mapType":"roadmap","language":"en","region":"RU"})");
     connect(reply, &QNetworkReply::finished, this, [this, reply, id = generation] {
         reply->deleteLater();
         if (id != generation)
@@ -175,13 +175,13 @@ void DemoProvider::createSession()
         session = json.value("session").toString();
         if (session.isEmpty() || reply->error() != QNetworkReply::NoError) {
             setUrlTemplate({});
-            return report(key.isEmpty() ? "Google требует ключ · попробуйте OpenStreetMap"
-                                        : "Google Maps · ошибка сессии. Проверьте ключ");
+            return report(key.isEmpty() ? "Google needs a key. Try OpenStreetMap."
+                                        : "Google Maps · Check your API key");
         }
         const auto seconds = json.value("expiry").toVariant().toLongLong() - QDateTime::currentSecsSinceEpoch();
         renewal.start(int(qBound<qint64>(60LL, seconds - 300, 1209600LL)) * 1000);
         setUrlTemplate({});
-        report("Google Maps · получение атрибуции…");
+        report("Google Maps · Loading attribution…");
         viewport();
     });
 }
@@ -225,7 +225,7 @@ void DemoProvider::viewport(bool alternate)
         copyright = QJsonDocument::fromJson(reply->readAll()).object().value("copyright").toString();
         if (copyright.isEmpty()) {
             setUrlTemplate({});
-            return report("Google Maps · нет данных об авторстве");
+            return report("Google Maps · Attribution unavailable");
         }
         report({});
         setUrlTemplate("https://tile.googleapis.com/v1/2dtiles/");

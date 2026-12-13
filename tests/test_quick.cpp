@@ -69,6 +69,7 @@ private slots:
         QCOMPARE(stub.urls[0].host(), "tile.googleapis.com");
         QCOMPARE(stub.urls[0].path(), "/v1/createSession");
         QVERIFY(stub.sessionBody.contains("roadmap"));
+        QVERIFY(stub.sessionBody.contains(R"("language":"en")"));
         QVERIFY(stub.urls[1].path().endsWith("/viewport"));
         const QUrlQuery viewport(stub.urls[1]);
         QCOMPARE(viewport.queryItemValue("zoom"), "10");
@@ -266,6 +267,7 @@ private slots:
         const auto tile = provider.tileUrl(10,597,298);
         QCOMPARE(tile.host(), "tiles.api-maps.yandex.ru");
         QCOMPARE(QUrlQuery(tile).queryItemValue("apikey"), "demo-only");
+        QCOMPARE(QUrlQuery(tile).queryItemValue("lang"), "en_US");
         QCOMPARE(QUrlQuery(tile).queryItemValue("projection"), "wgs84_mercator");
         QCOMPARE(provider.projection(), XyzTileSource::EllipsoidalMercator);
         QVERIFY(!provider.diskCacheEnabled && !provider.memoryCacheEnabled);
@@ -519,14 +521,14 @@ private slots:
         QVERIFY(map && map->findChild<MbTilesSource *>("archive"));
         auto *source = qobject_cast<WmtsTileSource *>(map->source());
         QVERIFY(source && source->matrix(0));
-        source->setUrlTemplate("https://example.org/wmts?request=GetCapabilities&lang=ru");
+        source->setUrlTemplate("https://example.org/wmts?request=GetCapabilities&lang=en");
         QUrlQuery query(source->tileUrl(0, 1, 0));
         QCOMPARE(query.queryItemValue("REQUEST"), "GetTile");
         QCOMPARE(query.queryItemValue("TILEMATRIX"), "level-A");
         QCOMPARE(query.queryItemValue("TILEMATRIXSET"), "geographic");
         QCOMPARE(query.queryItemValue("TILECOL"), "1");
         QCOMPARE(query.queryItemValue("TILEROW"), "0");
-        QCOMPARE(query.queryItemValue("lang"), "ru");
+        QCOMPARE(query.queryItemValue("lang"), "en");
 #ifdef QEM_PROJ
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
