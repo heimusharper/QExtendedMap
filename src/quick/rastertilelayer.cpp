@@ -221,7 +221,6 @@ void RasterTileLayer::resetSource()
         *cancelled = true;
     frame = {};
     mesh.reset();
-    meshImages.clear();
     delete loader;
     loader = tiles ? new TileLoader(this) : nullptr;
     placements.clear();
@@ -265,7 +264,6 @@ void RasterTileLayer::warp(const WarpInput &input)
             placements.clear();
             rememberView();
             loader->select(plan.requests);
-            meshImages = loader->snapshot();
             update();
             return;
         }
@@ -313,7 +311,6 @@ void RasterTileLayer::updatePolish()
     if (!map || !isVisible() || map->size().isEmpty() || !tiles ||
         (tiles->urlTemplate().isEmpty() && !tiles->generator())) {
         mesh.reset();
-        meshImages.clear();
         statistics(0, 0);
         if (loader)
             loader->select({});
@@ -327,9 +324,8 @@ void RasterTileLayer::updatePolish()
     };
     const bool customGrid = wmts && (!wmts->matrices.isEmpty() || !wmts->crs.isEmpty());
     if (map->bearing() != 0 || map->tilt() != 0 || !map->crs().isEmpty() || customGrid) {
-        if (mesh && !loader->images.isEmpty())
-            meshImages = loader->snapshot();
-        loader->select({});
+        // Keep the current selection until the new warp plan is ready.
+        // select() then retains shared tiles even with the memory cache off.
         const double world = *Mercator(Mercator::Model::Web).horizontalPeriod();
         const int dimension = 1 << z;
         const double resolution = world / (256. * dimension);
@@ -361,7 +357,6 @@ void RasterTileLayer::updatePolish()
         }
         if (!reuse) {
             mesh.reset();
-            meshImages.clear();
             frame = {};
             preview.reset();
         }
@@ -371,7 +366,6 @@ void RasterTileLayer::updatePolish()
         return;
     }
     mesh.reset();
-    meshImages.clear();
     frame = {};
     const int n = 1 << z;
     const auto &target = *map->projection;
@@ -478,7 +472,7 @@ QSGNode *RasterTileLayer::updatePaintNode(QSGNode *old, UpdatePaintNodeData *)
             const auto &key = mesh->requests[i].key;
             auto image = loader->images.value(key);
             if (image.isNull())
-                image = meshImages.value(key);
+                image = loader->previews.value(key);
             if (image.isNull())
                 continue;
             const auto id = image.cacheKey();

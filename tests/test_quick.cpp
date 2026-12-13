@@ -149,6 +149,45 @@ private slots:
         QVERIFY(map.baseLayer()->tileCount() >= 1);
     }
 
+    void rotatedPanKeepsVisibleTile()
+    {
+        class CountingSource : public XyzTileSource {
+        public:
+            std::shared_ptr<std::atomic_int> calls = std::make_shared<std::atomic_int>(0);
+            Generator generator() const override
+            {
+                return [counter = calls](int, int, int) {
+                    ++*counter;
+                    QImage image(256, 256, QImage::Format_RGB32);
+                    image.fill(Qt::blue);
+                    return image;
+                };
+            }
+        } source;
+        source.memoryCacheEnabled = false;
+        source.parentFallback = false;
+        QQuickWindow window;
+        window.resize(80, 80);
+        ExtendedMap map(window.contentItem());
+        map.setSize(window.size());
+        map.setZoomLevel(3);
+        map.setCenter({21.943, 22.5}); // Middle of tile 3/4/3.
+        map.setBearing(37);
+        map.setSource(&source);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        QTRY_COMPARE(window.grabWindow().pixelColor(40, 40), QColor(Qt::blue));
+        QCOMPARE(source.calls->load(), 1);
+        QSignalSpy plans(map.baseLayer(), &RasterTileLayer::statisticsChanged);
+        for (int i = 0; i < 4; ++i) {
+            plans.clear();
+            map.pan(4, -2);
+            QTRY_VERIFY(!plans.isEmpty());
+            QCOMPARE(window.grabWindow().pixelColor(40, 40), QColor(Qt::blue));
+            QCOMPARE(source.calls->load(), 1);
+        }
+    }
+
     void onlineConfiguration()
     {
         DemoProvider provider;

@@ -40,7 +40,6 @@ private:
     std::shared_ptr<std::atomic_bool> cancelled;
     QImage frame;
     std::shared_ptr<WarpPlan> mesh;
-    QHash<QString, QImage> meshImages;
     QPolygonF footprint;
     QTransform preview;
     void rememberView();
