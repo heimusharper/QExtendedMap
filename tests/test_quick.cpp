@@ -281,6 +281,57 @@ private slots:
         QVERIFY(provider.diskCacheEnabled);
     }
 
+    void publicLayers()
+    {
+        DemoProvider provider;
+        ExtendedMap map;
+        const QStringList paths = {
+            "tile.openstreetmap.org/10/597/297.png",
+            "a.tile.opentopomap.org/10/597/297.png",
+            "tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2020_3857/default/g/10/297/597.jpg",
+            "gibs.earthdata.nasa.gov/wmts/epsg3857/best/MODIS_Terra_CorrectedReflectance_TrueColor/default/2024-06-15/GoogleMapsCompatible_Level9/9/148/298.jpg",
+            "tiles.openrailwaymap.org/standard/10/597/297.png",
+            "tiles.openseamap.org/seamark/10/597/297.png",
+            "tile.openstreetmap.de/10/597/297.png",
+            "gibs.earthdata.nasa.gov/wmts/epsg4326/best/MODIS_Terra_CorrectedReflectance_TrueColor/default/2024-06-15/250m/8/26/186.jpg"
+        };
+        QCOMPARE(provider.publicNames().size(), ProjProjection::available ? 8 : 7);
+        QNetworkAccessManager network;
+        for (int i = 0; i < provider.publicNames().size(); ++i) {
+            provider.select(5+i, &map);
+            QVERIFY(!provider.credit().isEmpty());
+            QVERIFY(provider.diskCacheEnabled);
+            const int z = qMin(10, provider.maximumZoomLevel());
+            const bool geographic = i == 7;
+            const auto url = geographic ? provider.tileUrl(z, 186, 26)
+                                        : provider.tileUrl(z, 597 >> (10-z), 297 >> (10-z));
+            QCOMPARE(url.toString(), "https://" + paths.at(i));
+            if (geographic) {
+                QCOMPARE(provider.crs, "EPSG:4326");
+                const auto grid = provider.matrix(z);
+                QVERIFY(grid);
+                QCOMPARE(grid->columns, 320);
+                QCOMPARE(grid->rows, 160);
+                QVERIFY(grid->bounds({186, 26})->contains(QPointF(30,60)));
+            }
+            if (qEnvironmentVariableIntValue("QEM_TEST_PUBLIC_TILES") == 1) {
+                QNetworkRequest req(url);
+                req.setRawHeader("User-Agent", "QExtendedMap/0.7 (+https://github.com/heimusharper/QExtendedMap)");
+                req.setTransferTimeout(10000);
+                auto *reply = network.get(req);
+                QTRY_VERIFY_WITH_TIMEOUT(reply->isFinished(), 12000);
+                QVERIFY2(!reply->error(), qPrintable(url.host() + " " + reply->errorString()));
+                const auto image = QImage::fromData(reply->readAll());
+                qInfo() << url.host() << image.size();
+                QVERIFY(image.size() == QSize(512,512) || image.size() == QSize(256,256));
+                reply->deleteLater();
+            }
+        }
+        provider.select(5, &map);
+        QVERIFY(provider.crs.isEmpty() && provider.matrices.isEmpty());
+        QCOMPARE(provider.maximumZoomLevel(), 19);
+    }
+
     void meshCoverage()
     {
         const double half = *Mercator(Mercator::Model::Web).horizontalPeriod() / 2;
@@ -736,6 +787,11 @@ private slots:
         QCOMPARE(map->findChild<RasterTileLayer *>("contourLayer")->opacity(), .25);
         auto *selector = window->findChild<QQuickItem *>("providerB");
         QVERIFY(selector);
+        for (auto *name : {"providerA", "providerB"}) {
+            auto *combo = window->findChild<QQuickItem *>(name);
+            QVERIFY(combo);
+            QCOMPARE(combo->property("count").toInt(), ProjProjection::available ? 13 : 12);
+        }
         fadeB->setProperty("value", 0.);
         selector->setProperty("currentIndex", 5);
         QVERIFY(QMetaObject::invokeMethod(selector, "activated", Q_ARG(int, 5)));

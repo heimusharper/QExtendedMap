@@ -52,7 +52,7 @@ ctest --test-dir build --output-on-failure
 ## Сетевые источники демо
 
 По умолчанию приложение работает локально. Чтобы открыть онлайн-карту без ключа,
-выберите «OpenStreetMap · без ключа» в слое A или B. Демо использует дисковый
+выберите любой из восьми публичных источников в слое A или B. Демо использует дисковый
 HTTP-кэш и показывает ссылку на авторов карты в соответствии с
 [правилами сервера тайлов OpenStreetMap](https://operations.osmfoundation.org/policies/tiles/).
 
@@ -69,10 +69,30 @@ HTTP-кэш и показывает ссылку на авторов карты 
 | Пункт меню | Переменная окружения | Проекция |
 | --- | --- | --- |
 | OpenStreetMap · без ключа | не нужна | EPSG:3857 |
+| [OpenTopoMap](https://b.opentopomap.org/about) | не нужна | EPSG:3857 |
+| [EOX Sentinel-2 · 2020](https://cloudless.eox.at/license-non-commercial) | не нужна | EPSG:3857 |
+| [NASA MODIS · 3857](https://nasa-gibs.github.io/gibs-api-docs/access-basics/) | не нужна | EPSG:3857 |
+| [OpenRailwayMap](https://wiki.openstreetmap.org/wiki/OpenRailwayMap/API) | не нужна | EPSG:3857 |
+| [OpenSeaMap](https://wiki.openseamap.org/wiki/h%3AEn%3AOpenSeaMap_in_Website) | не нужна | EPSG:3857 |
+| [OSM Deutschland](https://www.openstreetmap.de/) | не нужна | EPSG:3857 |
+| [NASA MODIS · 4326](https://nasa-gibs.github.io/gibs-api-docs/access-advanced-topics/) | не нужна, требуется PROJ | EPSG:4326 |
 | Google Maps | `GOOGLE_MAP_TILES_API_KEY` | EPSG:3857 |
 | Яндекс · эллипсоид | `YANDEX_TILES_API_KEY` | EPSG:3395 |
 | Яндекс · сфера | `YANDEX_TILES_API_KEY` | EPSG:3857 |
 | Свой XYZ | `QEM_XYZ_URL` с `{z}`, `{x}`, `{y}` | EPSG:3857 |
+
+Для сравнения проекций выберите NASA MODIS в обоих слоях с разными EPSG.
+Оба источника показывают снимки Terra за 15 июня 2024 года. Вариант EPSG:4326
+использует WMTS GIBS 250m с тайлами 512×512 и уровнями 0–8. Без PROJ он
+скрыт. Для просмотра железных дорог поверх спутниковой мозаики выберите
+EOX в нижнем слое и OpenRailwayMap в верхнем. OpenSeaMap показывает морские
+знаки, вдали от воды прозрачный слой может быть пустым.
+
+EOX 2020 доступен для некоммерческого использования с указанием авторства
+по CC BY-NC-SA 4.0. OpenRailwayMap допускает небольшую нагрузку при разработке.
+Проверить отдельные тайлы через Qt можно командой
+`QT_QPA_PLATFORM=offscreen QEM_TEST_PUBLIC_TILES=1 ./build/test_quick publicLayers`.
+Обычный запуск тестов не требует доступа к публичным серверам.
 
 Для [Google Map Tiles API](https://developers.google.com/maps/documentation/tile/roadmap)
 демо запрашивает сессию roadmap и обновляет её по сроку действия. Атрибуция

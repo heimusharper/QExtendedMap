@@ -117,6 +117,7 @@ Window {
         property alias strength: fade.value
         property alias mode: provider.currentIndex
         property string problem: ""
+        readonly property string credit: strength > 0 ? online.credit : ""
         readonly property string copyright: online.copyright
         readonly property bool yandex: (mode === 2 || mode === 3) && online.urlTemplate !== "" && strength > 0
         readonly property XyzTileSource selected: mode === 0 ? demoSource : online
@@ -145,7 +146,7 @@ Window {
             id: provider
             x: 14; y: 42; width: parent.width - 28
             objectName: "provider" + control.letter
-            model: [control.demoName, "Google Maps", "Яндекс · эллипсоид", "Яндекс · сфера", "Свой XYZ", "OpenStreetMap · без ключа"]
+            model: [control.demoName, "Google Maps", "Яндекс · эллипсоид", "Яндекс · сфера", "Свой XYZ"].concat(Array.from(online.publicNames))
             onActivated: {
                 control.problem = ""
                 online.select(currentIndex, map)
@@ -160,7 +161,7 @@ Window {
         Text {
             x: 14; y: 142; width: parent.width - 28
             text: online.status || control.problem ||
-                  (control.selected.projection === XyzTileSource.WebMercator ? "EPSG:3857" : "EPSG:3395")
+                  online.crs || (control.selected.projection === XyzTileSource.WebMercator ? "EPSG:3857" : "EPSG:3395")
             color: online.status || control.problem ? "#993f27" : "#54716a"
             font.pixelSize: 12; minimumPixelSize: 10; fontSizeMode: Text.HorizontalFit
         }
@@ -330,20 +331,19 @@ Window {
                 onClicked: Qt.openUrlExternally("https://yandex.ru/maps/") }
         }
         Rectangle {
-            visible: (layerA.mode === 5 && layerA.strength > 0) || (layerB.mode === 5 && layerB.strength > 0)
             objectName: "osmCredit"
+            visible: publicText.text.length > 0
             anchors.right: parent.right
             anchors.bottom: parent.bottom
             anchors.bottomMargin: google.credit.length > 0 ? google.height + 22 : 0
-            width: osmText.width + 20; height: 28; color: "white"
+            width: Math.min(parent.width - 116, publicText.implicitWidth + 20)
+            height: publicText.height + 12; color: "white"
             Text {
-                id: osmText; anchors.centerIn: parent
-                text: "© OpenStreetMap contributors"
-                font.pixelSize: 13; font.underline: true; color: "#174e58"
-            }
-            MouseArea {
-                anchors.fill: parent; cursorShape: Qt.PointingHandCursor
-                onClicked: Qt.openUrlExternally("https://www.openstreetmap.org/copyright")
+                id: publicText; x: 10; y: 6; width: parent.width - 20
+                text: [layerA.credit, layerB.credit].filter((v,i,a) => v && a.indexOf(v) === i).join("<br>")
+                wrapMode: Text.Wrap; textFormat: Text.StyledText
+                font.pixelSize: 13; color: "#174e58"; linkColor: "#174e58"
+                onLinkActivated: link => Qt.openUrlExternally(link)
             }
         }
         Rectangle {

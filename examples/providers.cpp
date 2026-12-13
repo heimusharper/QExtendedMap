@@ -1,10 +1,54 @@
 #include "providers.h"
+#include "projprojection.h"
 #include <QDateTime>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QNetworkReply>
 #include <QUrlQuery>
 #include <cmath>
+
+namespace {
+constexpr int firstPublic = 5;
+struct PublicLayer {
+    QString name, url;
+    int maxZoom;
+    QString credit;
+    bool geographic = false;
+};
+const QString osm = "<a href='https://www.openstreetmap.org/copyright'>© OpenStreetMap contributors</a>";
+const QString nasa = "<a href='https://worldview.earthdata.nasa.gov/'>NASA EOSDIS GIBS · Terra MODIS · 15.06.2024</a>";
+const QList<PublicLayer> layers = {
+    {"OpenStreetMap · без ключа", "https://tile.openstreetmap.org/{z}/{x}/{y}.png", 19, osm},
+    {"OpenTopoMap", "https://a.tile.opentopomap.org/{z}/{x}/{y}.png", 17,
+     osm + ", SRTM · <a href='https://opentopomap.org/about'>© OpenTopoMap (CC BY-SA)</a>"},
+    {"EOX Sentinel-2 · 2020", "https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2020_3857/default/g/{z}/{y}/{x}.jpg", 14,
+     "<a href='https://cloudless.eox.at/'>EOxCloudless</a> by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2020) · "
+     "<a href='https://cloudless.eox.at/license-non-commercial'>CC BY-NC-SA 4.0</a>"},
+    {"NASA MODIS · 3857", "https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/MODIS_Terra_CorrectedReflectance_TrueColor/default/2024-06-15/GoogleMapsCompatible_Level9/{z}/{y}/{x}.jpg", 9, nasa},
+    {"OpenRailwayMap", "https://tiles.openrailwaymap.org/standard/{z}/{x}/{y}.png", 19,
+     osm + " · <a href='https://www.openrailwaymap.org/'>OpenRailwayMap</a> "
+           "<a href='https://creativecommons.org/licenses/by-sa/2.0/'>CC BY-SA 2.0</a>"},
+    {"OpenSeaMap", "https://tiles.openseamap.org/seamark/{z}/{x}/{y}.png", 17,
+     osm + " · <a href='https://www.openseamap.org/'>OpenSeaMap</a>"},
+    {"OSM Deutschland", "https://tile.openstreetmap.de/{z}/{x}/{y}.png", 18,
+     osm + " · <a href='https://www.openstreetmap.de/'>OSM Deutschland</a>"},
+    {"NASA MODIS · 4326", "https://gibs.earthdata.nasa.gov/wmts/epsg4326/best/MODIS_Terra_CorrectedReflectance_TrueColor/default/2024-06-15/{TileMatrixSet}/{TileMatrix}/{TileRow}/{TileCol}.jpg", 8, nasa, true}
+};
+}
+
+QStringList DemoProvider::publicNames() const
+{
+    QStringList names;
+    for (const auto &entry : layers)
+        if (!entry.geographic || qem::ProjProjection::available)
+            names.append(entry.name);
+    return names;
+}
+
+QString DemoProvider::credit() const
+{
+    return mode >= firstPublic ? layers.value(mode - firstPublic).credit : QString();
+}
 
 DemoProvider::DemoProvider(QNetworkAccessManager *transport)
     : network(transport ? transport : new QNetworkAccessManager(this))
@@ -35,15 +79,35 @@ void DemoProvider::select(int choice, qem::ExtendedMap *map)
     key.clear();
     view = map;
     mode = choice;
-    diskCacheEnabled = mode == 5 || (mode == 4 && qEnvironmentVariableIntValue("QEM_XYZ_DISK_CACHE") == 1);
-    memoryCacheEnabled = mode == 4;
+    matrices.clear();
+    crs.clear();
+    matrixSet.clear();
+    setMaximumZoomLevel(19);
+    diskCacheEnabled = mode >= firstPublic || (mode == 4 && qEnvironmentVariableIntValue("QEM_XYZ_DISK_CACHE") == 1);
+    memoryCacheEnabled = mode == 4 || mode >= firstPublic;
     parentFallback = true;
     setProjection(mode == 2 ? EllipsoidalMercator : WebMercator);
     report({});
     if (!mode)
         return;
-    if (mode == 5) {
-        setUrlTemplate("https://tile.openstreetmap.org/{z}/{x}/{y}.png");
+    if (mode >= firstPublic) {
+        const auto entry = layers.value(mode - firstPublic);
+        if (entry.url.isEmpty() || (entry.geographic && !qem::ProjProjection::available))
+            return report("Источник недоступен");
+        setMaximumZoomLevel(entry.maxZoom);
+        if (entry.geographic) {
+            crs = "EPSG:4326";
+            matrixSet = "250m";
+            // GIBS 250m uses a 288-degree root tile and partial edge tiles.
+            for (int level = 0; level <= entry.maxZoom; ++level) {
+                const double resolution = std::ldexp(0.5625, -level);
+                matrices.append(QVariantMap{{"originX", -180.}, {"originY", 90.},
+                    {"tileWidth", 512}, {"tileHeight", 512}, {"resolution", resolution},
+                    {"columns", qCeil(360 / (512 * resolution))},
+                    {"rows", qCeil(180 / (512 * resolution))}});
+            }
+        }
+        setUrlTemplate(entry.url);
         return;
     }
     if (mode == 4) {
@@ -68,7 +132,9 @@ void DemoProvider::select(int choice, qem::ExtendedMap *map)
 
 QUrl DemoProvider::tileUrl(int z, int x, int y) const
 {
-    if (mode == 4 || mode == 5 || mode == 0)
+    if (!matrices.isEmpty())
+        return WmtsTileSource::tileUrl(z, x, y);
+    if (mode >= 4 || mode == 0)
         return XyzTileSource::tileUrl(z, x, y);
     QUrl url(urlTemplate());
     QUrlQuery query;
