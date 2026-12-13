@@ -1,4 +1,5 @@
 #include "extendedmap.h"
+#include "projprojection.h"
 #include "rastertilelayer.h"
 #include <cmath>
 
@@ -34,6 +35,37 @@ void ExtendedMap::setSource(XyzTileSource *value)
     base->setSource(value);
 }
 
+void ExtendedMap::setCrs(const QString &value)
+{
+    const auto name = value.trimmed();
+    if (name == customCrs)
+        return;
+    if (name.isEmpty()) {
+        projection = std::make_shared<Mercator>(model == XyzTileSource::WebMercator
+            ? Mercator::Model::Web : Mercator::Model::Ellipsoidal);
+    } else {
+        auto candidate = std::make_shared<ProjProjection>(name);
+        if (!candidate->isValid() || !candidate->forward(center())) {
+            emit crsError(QStringLiteral("Cannot project the current center into %1").arg(name));
+            return;
+        }
+        projection = std::move(candidate);
+    }
+    customCrs = name;
+    setCenter(center());
+    emit crsChanged();
+    emit viewChanged();
+}
+
+void ExtendedMap::setBaseResolution(double value)
+{
+    if (!std::isfinite(value) || value <= 0 || value == resolution)
+        return;
+    resolution = value;
+    emit baseResolutionChanged();
+    emit viewChanged();
+}
+
 void ExtendedMap::setProjection(XyzTileSource::Projection value)
 {
     explicitProjection = value;
@@ -52,6 +84,11 @@ void ExtendedMap::resetSource()
         source() ? source()->projection() : XyzTileSource::WebMercator);
     if (selected != model) {
         model = selected;
+        if (!customCrs.isEmpty()) {
+            emit projectionChanged();
+            setZoomLevel(zoomLevel());
+            return;
+        }
         projection = std::make_shared<Mercator>(model == XyzTileSource::WebMercator
             ? Mercator::Model::Web : Mercator::Model::Ellipsoidal);
         setCenter(center());
@@ -65,8 +102,12 @@ void ExtendedMap::setCenter(QGeoCoordinate value)
 {
     if (!value.isValid())
         return;
-    const auto limit = projection->inverse({0, *projection->horizontalPeriod() / 2}).latitude();
-    value.setLatitude(qBound(-limit, value.latitude(), limit));
+    if (auto period = projection->horizontalPeriod()) {
+        const auto limit = projection->inverse({0, *period / 2}).latitude();
+        value.setLatitude(qBound(-limit, value.latitude(), limit));
+    } else if (!projection->forward(value)) {
+        return;
+    }
     if (camera.center == value)
         return;
     camera.center = value;
@@ -88,7 +129,8 @@ void ExtendedMap::setZoomLevel(double value)
 
 MapTransform ExtendedMap::view() const
 {
-    return MapTransform(projection, camera, *projection->horizontalPeriod() / 256);
+    return MapTransform(projection, camera, customCrs.isEmpty()
+                        ? *projection->horizontalPeriod() / 256 : resolution);
 }
 
 QPointF ExtendedMap::fromCoordinate(QGeoCoordinate geo) const

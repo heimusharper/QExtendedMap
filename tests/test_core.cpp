@@ -1,3 +1,4 @@
+#include "projprojection.h"
 #include "maptransform.h"
 #include "tilematrix.h"
 #include <QtTest/QTest>
@@ -12,6 +13,21 @@ class CoreTest : public QObject {
     const double world = *web->horizontalPeriod();
 
 private slots:
+#ifdef QEM_PROJ
+    void utm()
+    {
+        ProjProjection utm("EPSG:32636");
+        QVERIFY(utm.isValid());
+        const auto p = utm.forward({60, 33});
+        QVERIFY(p);
+        QVERIFY(std::abs(p->x() - 500000) < .001);
+        QVERIFY(std::abs(p->y() - 6651411.19036) < .001);
+        QVERIFY(utm.inverse(*p).distanceTo({60, 33}) < .001);
+        ProjProjection geographic("EPSG:4326");
+        QCOMPARE(*geographic.forward({60, 33}), QPointF(33, 60));
+        QVERIFY(!ProjProjection("EPSG:99999999").isValid());
+    }
+#endif
     void referencePoints()
     {
         const QGeoCoordinate geo(60, 30);

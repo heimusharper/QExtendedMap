@@ -2,10 +2,13 @@
 
 #include "xyztilesource.h"
 #include <QQuickItem>
+#include <atomic>
+#include <memory>
 
 namespace qem {
 
 class TileLoader;
+struct WarpInput;
 
 class RasterTileLayer : public QQuickItem {
     Q_OBJECT
@@ -23,6 +26,12 @@ protected:
     QSGNode *updatePaintNode(QSGNode *, UpdatePaintNodeData *) override;
 private:
     void resetSource();
+    void warp(const WarpInput &input);
+    std::shared_ptr<std::atomic_bool> cancelled;
+    QImage frame;
+    QRectF projectedFrame;
+    QString frameCrs;
+    XyzTileSource::Projection frameModel = XyzTileSource::WebMercator;
     void attach(QQuickItem *parent);
     QMetaObject::Connection viewConnection;
     XyzTileSource *tiles = nullptr;

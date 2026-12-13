@@ -1,3 +1,4 @@
+#include "projprojection.h"
 #include "reliefsource.h"
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
@@ -16,15 +17,18 @@ int main(int argc, char **argv)
     ReliefSource contours(true);
     contours.setProjection(ReliefSource::EllipsoidalMercator);
     QQmlApplicationEngine engine;
+    engine.rootContext()->setContextProperty("projAvailable", qem::ProjProjection::available);
     engine.rootContext()->setContextProperty("contourSource", &contours);
     engine.rootContext()->setContextProperty("webSource", &web);
     engine.rootContext()->setContextProperty("ellipsoidSource", &ellipsoid);
     engine.load(QUrl("qrc:/examples/Main.qml"));
     if (engine.rootObjects().isEmpty())
         return 1;
-    if (argc == 3 && app.arguments().at(1) == "--snapshot") {
+    if (app.arguments().contains("--utm"))
+        engine.rootObjects().first()->setProperty("utm", true);
+    if (argc >= 3 && app.arguments().at(1) == "--snapshot") {
         auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
-        QTimer::singleShot(1200, window, [window, &app] {
+        QTimer::singleShot(2000, window, [window, &app] {
             app.exit(window->grabWindow().save(app.arguments().at(2)) ? 0 : 1);
         });
     }

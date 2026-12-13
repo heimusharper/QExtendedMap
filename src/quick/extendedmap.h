@@ -13,6 +13,8 @@ class ExtendedMap : public QQuickItem {
     QML_ELEMENT
     Q_PROPERTY(XyzTileSource::Projection projection READ mapProjection WRITE setProjection
                RESET resetProjection NOTIFY projectionChanged)
+    Q_PROPERTY(QString crs READ crs WRITE setCrs NOTIFY crsChanged)
+    Q_PROPERTY(double baseResolution READ baseResolution WRITE setBaseResolution NOTIFY baseResolutionChanged)
     Q_PROPERTY(QGeoCoordinate center READ center WRITE setCenter NOTIFY centerChanged)
     Q_PROPERTY(double zoomLevel READ zoomLevel WRITE setZoomLevel NOTIFY zoomLevelChanged)
     Q_PROPERTY(XyzTileSource* source READ source WRITE setSource NOTIFY sourceChanged)
@@ -22,6 +24,10 @@ public:
     double zoomLevel() const { return camera.zoomLevel; }
     XyzTileSource *source() const;
     XyzTileSource::Projection mapProjection() const { return model; }
+    QString crs() const { return customCrs; }
+    void setCrs(const QString &value);
+    double baseResolution() const { return resolution; }
+    void setBaseResolution(double value);
     void setProjection(XyzTileSource::Projection value);
     void resetProjection();
     void setCenter(QGeoCoordinate value);
@@ -34,6 +40,9 @@ public:
 signals:
     void viewChanged();
     void projectionChanged();
+    void crsChanged();
+    void crsError(QString message);
+    void baseResolutionChanged();
     void sourceChanged();
     void zoomLevelChanged();
     void centerChanged();
@@ -49,7 +58,9 @@ private:
     void resetSource();
     MapTransform view() const;
     MapCamera camera{{0, 0}, {}, 2};
-    std::shared_ptr<Mercator> projection;
+    std::shared_ptr<MapProjection> projection;
+    QString customCrs;
+    double resolution = 156543.03392804097;
     RasterTileLayer *base;
     XyzTileSource::Projection model = XyzTileSource::WebMercator;
     std::optional<XyzTileSource::Projection> explicitProjection;

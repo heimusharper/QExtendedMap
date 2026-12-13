@@ -26,7 +26,7 @@ public:
     void setMaximumZoomLevel(int value);
     // Copied to a worker thread. Must not capture GUI objects.
     virtual Generator generator() const { return {}; }
-    QUrl tileUrl(int z, int x, int y) const;
+    virtual QUrl tileUrl(int z, int x, int y) const;
 signals:
     void changed();
 private:

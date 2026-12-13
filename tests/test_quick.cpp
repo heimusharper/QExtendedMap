@@ -1,3 +1,8 @@
+#include "projprojection.h"
+#include "tilesources.h"
+#include <sqlite3.h>
+#include <QUrlQuery>
+#include <QTemporaryDir>
 #include <algorithm>
 #include "rastertilelayer.h"
 #include "extendedmap.h"
@@ -18,6 +23,93 @@ using namespace qem;
 class QuickTest : public QObject {
     Q_OBJECT
 private slots:
+    void mbtiles()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString file = dir.filePath("local.mbtiles");
+        sqlite3 *db = nullptr;
+        QCOMPARE(sqlite3_open(QFile::encodeName(file), &db), SQLITE_OK);
+        QImage tile(256, 256, QImage::Format_RGB32);
+        tile.fill(Qt::green);
+        QBuffer buffer;
+        buffer.open(QIODevice::WriteOnly);
+        QVERIFY(tile.save(&buffer, "PNG"));
+        // z1, x1, north row: XYZ row 0 is stored in TMS row 1.
+        const QByteArray sql = "CREATE TABLE tiles(zoom_level,tile_column,tile_row,tile_data);"
+            "INSERT INTO tiles VALUES(1,1,1,x'" + buffer.data().toHex() + "');";
+        QCOMPARE(sqlite3_exec(db, sql, nullptr, nullptr, nullptr), SQLITE_OK);
+        QCOMPARE(sqlite3_close(db), SQLITE_OK);
+        MbTilesSource archive;
+        archive.setProperty("file", QUrl::fromLocalFile(file));
+        QQuickWindow window;
+        window.resize(32, 32);
+        ExtendedMap map(window.contentItem());
+        map.setSize(window.size());
+        map.setCenter({60, 30});
+        map.setZoomLevel(1);
+        map.setSource(&archive);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        QTRY_COMPARE(window.grabWindow().pixelColor(16, 16), QColor(Qt::green));
+        QSignalSpy errors(&map, &ExtendedMap::tileError);
+        const auto missing = dir.filePath("missing.mbtiles");
+        archive.setProperty("file", QUrl::fromLocalFile(missing));
+        QTRY_VERIFY(!errors.isEmpty());
+        QVERIFY(!QFile::exists(missing));
+    }
+
+    void wmts()
+    {
+        QQmlEngine engine;
+        QQmlComponent component(&engine, QUrl("qrc:/tests/Sources.qml"));
+        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+        QQuickWindow window;
+        window.resize(40, 40);
+        std::unique_ptr<QObject> object(component.create());
+        auto *map = qobject_cast<ExtendedMap *>(object.get());
+        QVERIFY(map && map->findChild<MbTilesSource *>("archive"));
+        auto *source = qobject_cast<WmtsTileSource *>(map->source());
+        QVERIFY(source && source->matrix(0));
+        source->setUrlTemplate("https://example.org/wmts?request=GetCapabilities&lang=ru");
+        QUrlQuery query(source->tileUrl(0, 1, 0));
+        QCOMPARE(query.queryItemValue("REQUEST"), "GetTile");
+        QCOMPARE(query.queryItemValue("TILEMATRIX"), "level-A");
+        QCOMPARE(query.queryItemValue("TILEMATRIXSET"), "geographic");
+        QCOMPARE(query.queryItemValue("TILECOL"), "1");
+        QCOMPARE(query.queryItemValue("TILEROW"), "0");
+        QCOMPARE(query.queryItemValue("lang"), "ru");
+#ifdef QEM_PROJ
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QImage tile(256, 256, QImage::Format_RGB32);
+        tile.fill(Qt::yellow);
+        // EPSG:4326 top-left (0,90) in the eastern tile.
+        for (int j = 40; j < 46; ++j)
+            for (int i = 40; i < 46; ++i)
+                tile.setPixelColor(i, j, Qt::red);
+        QVERIFY(tile.save(dir.filePath("level-A_1_0.png")));
+        source->setUrlTemplate(QUrl::fromLocalFile(dir.path()).toString()
+                               + "/{TileMatrix}_{TileCol}_{TileRow}.png");
+        map->setParentItem(window.contentItem());
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        QTRY_COMPARE(window.grabWindow().pixelColor(20, 20), QColor(Qt::red));
+        QCOMPARE(window.grabWindow().pixelColor(30, 20), QColor(Qt::yellow));
+        map->setCrs("EPSG:32636");
+        map->setBaseResolution(78000);
+        QTRY_COMPARE(window.grabWindow().pixelColor(20, 20), QColor(Qt::red));
+        QVERIFY(map->toCoordinate({20, 20}).distanceTo({60, 30}) < .01);
+        map->pan(6, 0);
+        QTRY_COMPARE(window.grabWindow().pixelColor(14, 20), QColor(Qt::red));
+        QTRY_COMPARE(window.grabWindow().pixelColor(38, 20), QColor(Qt::yellow));
+        QSignalSpy error(map, &ExtendedMap::crsError);
+        map->setCrs("EPSG:99999999");
+        QCOMPARE(error.size(), 1);
+        QCOMPARE(map->crs(), "EPSG:32636");
+#endif
+    }
+
     void latitudeRegistration()
     {
         // Independent, precomputed global XYZ pixel rows at zoom 10.
@@ -241,6 +333,7 @@ private slots:
         ReliefSource contours(true);
         contours.setProjection(ReliefSource::EllipsoidalMercator);
         QQmlApplicationEngine engine;
+        engine.rootContext()->setContextProperty("projAvailable", qem::ProjProjection::available);
         engine.rootContext()->setContextProperty("contourSource", &contours);
         engine.rootContext()->setContextProperty("webSource", &web);
         engine.rootContext()->setContextProperty("ellipsoidSource", &ell);

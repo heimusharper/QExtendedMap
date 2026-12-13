@@ -1,6 +1,8 @@
 #include "rastertilelayer.h"
 #include "extendedmap.h"
 #include "tilematrix.h"
+#include "rasterwarp.h"
+#include "tilesources.h"
 #include <utility>
 #include <QCache>
 #include <QFutureWatcher>
@@ -13,19 +15,15 @@
 
 namespace qem {
 
-struct Request {
-    QString key;
-    int z, x, y;
-};
-
 // One loader per source revision. Destroying it disconnects all stale callbacks.
 class TileLoader : public QObject {
 public:
     explicit TileLoader(RasterTileLayer *item) : QObject(item), map(item) {}
     QHash<QString, QImage> images;
 
-    void select(const QList<Request> &requests)
+    void select(const QList<Request> &requests, std::function<void()> complete = {})
     {
+        ready = std::move(complete);
         pending.clear();
         wanted.clear();
         for (const auto &r : requests) {
@@ -44,6 +42,7 @@ public:
     }
 
 private:
+    std::function<void()> ready;
     RasterTileLayer *map;
     QNetworkAccessManager network;
     QCache<QString, QImage> cache{32768}; // KiB
@@ -98,6 +97,8 @@ private:
                     decode(r, reply->readAll());
             });
         }
+        if (ready && pending.isEmpty() && active.isEmpty())
+            std::exchange(ready, {})();
     }
 };
 
@@ -111,9 +112,15 @@ RasterTileLayer::RasterTileLayer(QQuickItem *parent) : QQuickItem(parent)
 
 void RasterTileLayer::attach(QQuickItem *parent)
 {
+    if (cancelled)
+        *cancelled = true;
     disconnect(viewConnection);
     if (auto *map = qobject_cast<ExtendedMap *>(parent))
-        viewConnection = connect(map, &ExtendedMap::viewChanged, this, &QQuickItem::polish);
+        viewConnection = connect(map, &ExtendedMap::viewChanged, this, [this] {
+            if (cancelled)
+                *cancelled = true;
+            polish();
+        });
     polish();
 }
 
@@ -138,6 +145,9 @@ void RasterTileLayer::setSource(XyzTileSource *value)
 
 void RasterTileLayer::resetSource()
 {
+    if (cancelled)
+        *cancelled = true;
+    frame = {};
     delete loader;
     loader = tiles ? new TileLoader(this) : nullptr;
     placements.clear();
@@ -145,8 +155,53 @@ void RasterTileLayer::resetSource()
     update();
 }
 
+void RasterTileLayer::warp(const WarpInput &input)
+{
+    cancelled = std::make_shared<std::atomic_bool>(false);
+    auto *watcher = new QFutureWatcher<WarpPlan>(this);
+    connect(watcher, &QFutureWatcher<WarpPlan>::finished, this, [this, watcher, stop = cancelled] {
+        watcher->deleteLater();
+        if (*stop)
+            return;
+        const auto plan = watcher->result();
+        if (!plan.error.isEmpty()) {
+            emit tileError({}, plan.error);
+            return;
+        }
+        loader->select(plan.requests, [this, plan, stop] {
+            if (*stop)
+                return;
+            auto *result = new QFutureWatcher<QImage>(this);
+            connect(result, &QFutureWatcher<QImage>::finished, this, [this, result, stop] {
+                result->deleteLater();
+                if (*stop)
+                    return;
+                auto *map = qobject_cast<ExtendedMap *>(parentItem());
+                if (!map || map->size().isEmpty())
+                    return;
+                const auto transform = map->view();
+                projectedFrame = QRectF(transform.screenToProjected({0, 0}),
+                                        transform.screenToProjected({width(), height()}));
+                frameCrs = map->crs();
+                frameModel = map->mapProjection();
+                frame = result->result();
+                placements = {{QString(), boundingRect(), 0, 1}};
+                update();
+            });
+            result->setFuture(QtConcurrent::run([plan, images = loader->images] {
+                return plan.render(images);
+            }));
+        });
+    });
+    watcher->setFuture(QtConcurrent::run([input, stop = cancelled] {
+        return WarpPlan::build(input, *stop);
+    }));
+}
+
 void RasterTileLayer::updatePolish()
 {
+    if (cancelled)
+        *cancelled = true;
     placements.clear();
     update();
     auto *map = qobject_cast<ExtendedMap *>(parentItem());
@@ -157,7 +212,39 @@ void RasterTileLayer::updatePolish()
         return;
     }
     setSize(map->size());
-    const int z = qMin(int(map->zoomLevel()), tiles->maximumZoomLevel());
+    int z = qMin(int(map->zoomLevel()), tiles->maximumZoomLevel());
+    auto *wmts = qobject_cast<WmtsTileSource *>(tiles);
+    const auto model = [](XyzTileSource::Projection p) {
+        return p == XyzTileSource::WebMercator ? Mercator::Model::Web : Mercator::Model::Ellipsoidal;
+    };
+    if (!map->crs().isEmpty() || (wmts && (!wmts->matrices.isEmpty() || !wmts->crs.isEmpty()))) {
+        loader->select({});
+        const double world = *Mercator(Mercator::Model::Web).horizontalPeriod();
+        const int dimension = 1 << z;
+        const double resolution = world / (256. * dimension);
+        TileMatrix matrix{{-world/2, world/2}, dimension, dimension, {256, 256}, resolution, resolution};
+        if (wmts && (!wmts->matrices.isEmpty() || !wmts->crs.isEmpty())) {
+            z = qMin(z, int(wmts->matrices.size()) - 1);
+            const auto custom = wmts->matrix(z);
+            if (!custom) {
+                emit tileError({}, QStringLiteral("Missing or invalid WMTS matrix at level %1").arg(z));
+                return;
+            }
+            matrix = *custom;
+        }
+        // Move the previous frame with the camera while the next plan is built.
+        if (!frame.isNull() && frameCrs == map->crs() && frameModel == map->mapProjection()) {
+            const auto view = map->view();
+            const auto a = view.projectedToScreen(projectedFrame.topLeft());
+            const auto b = view.projectedToScreen(projectedFrame.bottomRight());
+            placements.append({QString(), QRectF(a, b), 0, 1});
+        }
+        warp({map->camera, map->crs(), wmts ? wmts->crs : QString{},
+              model(map->mapProjection()), model(tiles->projection()),
+              map->crs().isEmpty() ? world/256 : map->baseResolution(), z, matrix});
+        return;
+    }
+    frame = {};
     const int n = 1 << z;
     const auto &target = *map->projection;
     const Mercator sourceCrs(tiles->projection() == XyzTileSource::WebMercator
@@ -249,7 +336,7 @@ QSGNode *RasterTileLayer::updatePaintNode(QSGNode *old, UpdatePaintNodeData *)
     auto unused = std::exchange(root->nodes, {});
     auto previous = std::exchange(root->textures, {});
     for (const auto &p : placements) {
-        const auto image = loader->images.value(p.key);
+        const auto image = p.key.isEmpty() ? frame : loader->images.value(p.key);
         if (image.isNull())
             continue;
         const auto key = image.cacheKey();

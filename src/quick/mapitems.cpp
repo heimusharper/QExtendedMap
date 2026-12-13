@@ -114,6 +114,7 @@ void MapShape::updatePolish()
     if (coordinates.size() < (closed ? 3 : 2))
         return clear();
 
+    const bool wrap = map->crs().isEmpty();
     const double world = 256 * std::exp2(map->zoomLevel());
     const auto transform = map->view();
     QPainterPath path;
@@ -127,7 +128,8 @@ void MapShape::updatePolish()
         } else {
             // Always join adjacent points through the shortest longitude interval.
             const double last = path.currentPosition().x();
-            p.setX(last + std::remainder(p.x() - last, world));
+            if (wrap)
+                p.setX(last + std::remainder(p.x() - last, world));
             path.lineTo(p);
         }
     }
@@ -137,8 +139,8 @@ void MapShape::updatePolish()
     const auto viewport = map->boundingRect();
     const double margin = std::ceil(qMax(0., pen.width) / 2) + 1;
     const auto bounds = path.boundingRect().marginsAdded(QMarginsF(margin, margin, margin, margin));
-    const auto first = std::ceil(-bounds.right() / world);
-    const auto last = std::floor((map->width() - bounds.left()) / world);
+    const auto first = wrap ? std::ceil(-bounds.right() / world) : 0;
+    const auto last = wrap ? std::floor((map->width() - bounds.left()) / world) : 0;
     geometry.clear();
     QRectF area;
     for (double i = first; i <= last; ++i) {

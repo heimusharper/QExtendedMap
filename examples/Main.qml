@@ -6,7 +6,7 @@ Window {
     id: root
     width: 1120
     height: 680
-    minimumWidth: 820
+    minimumWidth: 930
     minimumHeight: 420
     visible: true
     color: "#f6f7f3"
@@ -15,6 +15,7 @@ Window {
     property var location: reference
     property real level: 10
     property bool overlays: true
+    property bool utm: false
     property real contourOpacity: 0.62
 
     function resetView() {
@@ -45,6 +46,11 @@ Window {
     }
     Row {
         anchors.right: parent.right; anchors.rightMargin: 24; y: 23; spacing: 8
+        Action {
+            visible: projAvailable
+            label: root.utm ? "Вернуть 3395" : "UTM 36N"
+            onTriggered: root.utm = !root.utm
+        }
         Action {
             label: root.overlays ? "Скрыть объекты" : "Показать объекты"
             onTriggered: root.overlays = !root.overlays
@@ -84,6 +90,8 @@ Window {
             objectName: panel.provider === webSource ? "sphere" : "ellipsoid"
             anchors.fill: parent
             source: panel.provider
+            crs: root.utm && panel.provider === ellipsoidSource ? "EPSG:32636" : ""
+            baseResolution: 78271.516964
             center: root.location
             zoomLevel: root.level
             onCenterChanged: {
@@ -150,7 +158,7 @@ Window {
     Row {
         x: 24; y: 84; spacing: 12
         Panel { heading: "EPSG:3857    Сфера"; provider: webSource }
-        Panel { heading: "EPSG:3395    Эллипсоид"; provider: ellipsoidSource }
+        Panel { heading: root.utm ? "EPSG:32636    UTM 36N" : "EPSG:3395    Эллипсоид"; provider: ellipsoidSource }
     }
     Text {
         x: 24; y: parent.height - 40
