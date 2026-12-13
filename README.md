@@ -1,6 +1,6 @@
 # QExtendedMap
 
-Карта для Qt Quick с поддержкой XYZ, WMTS, растровых MBTiles и проекций PROJ.
+Карта для Qt Quick с поддержкой XYZ, WMTS, растровых MBTiles, GeoTIFF и проекций PROJ.
 Версия 0.7 включает статический QML-модуль, ядро C++, два примера и тесты.
 Qt Location не требуется.
 
@@ -8,9 +8,13 @@ Qt Location не требуется.
 
 Нужны CMake 3.21+, компилятор C++20 и Qt 6.8+ с Core, Positioning, Quick,
 Network, Concurrent, Xml и Test. Для запуска демо установите также QML-модули
-QtQuick, QtQuick.Controls.Basic и QtPositioning. Для сборки только ядра задайте `-DQEM_QUICK=OFF`.
+QtQuick, QtQuick.Controls.Basic, QtQuick.Dialogs и QtPositioning. Для сборки только ядра задайте `-DQEM_QUICK=OFF`.
 Для модуля Qt Quick нужны заголовки и библиотека SQLite3.
 Для произвольных CRS установите PROJ с заголовками и базой proj.db.
+GeoTIFF включается при наличии PROJ, libtiff и libgeotiff с заголовками
+(в Ubuntu пакеты `libproj-dev`, `libtiff-dev` и `libgeotiff-dev`).
+Для явного включения задайте `-DQEM_PROJ=ON -DQEM_GEOTIFF=ON`.
+При сборке без поддержки GeoTIFF пункт меню скрыт.
 Нестандартный путь к каталогу базы задаётся через `-DQEM_PROJ_DATA=/путь/к/proj`.
 Сборка `-DQEM_PROJ=OFF` оставляет встроенные варианты Меркатора.
 Если Qt установлен вне системных путей, передайте CMake параметр
@@ -48,6 +52,48 @@ ctest --test-dir build --output-on-failure
   секунду, число тайлов и время подготовки геометрии A/B в миллисекундах
   с учётом ожидания фонового потока. Загрузка изображений в это время не входит.
   Когда изображение неподвижно, Qt может не выдавать кадры.
+
+## GeoTIFF
+
+Запустите `./build/map_demo --geotiff`, чтобы открыть встроенный
+[образец Rasterio](https://github.com/rasterio/rasterio/blob/main/tests/data/RGB.byte.tif)
+в EPSG:32618. Файл `examples/RGB.byte.tif` доступен без интернета,
+[лицензия Rasterio](examples/Rasterio-LICENSE.txt) включена в проект.
+В любом из слоёв A и B выберите «GeoTIFF · файл», затем «Открыть…» для своего
+файла. «Вписать» центрирует растр и сбрасывает поворот и наклон камеры.
+Для наложения на карту выберите фоновый источник в нижнем слое и измените
+непрозрачность верхнего слоя.
+
+```qml
+import QtQuick
+import QExtendedMap
+
+ExtendedMap {
+    id: map
+    width: 800
+    height: 600
+    RasterTileLayer {
+        source: GeoTiffSource {
+            file: "file:///data/example.tif"
+            onLoaded: fitToMap(map)
+        }
+    }
+}
+```
+
+`GeoTiffSource` принимает локальные URL и ресурсы `qrc:/`.
+После фонового чтения проверяйте `ready`, `errorString`, `crs`,
+`rasterSize` и `center`. Сигнал `loaded` означает успешное чтение.
+Для геопривязки нужны числовой код EPSG и аффинное преобразование
+внутри файла. Учитываются PixelIsArea и PixelIsPoint. Рендерер делит
+изображение на фрагменты 512×512 и преобразует их в проекцию карты.
+
+Читается первое изображение TIFF с ориентацией TopLeft в формате RGBA
+через libtiff. У 8-битных изображений целое значение GDAL_NODATA
+применяется при совпадении всех трёх цветовых каналов. В памяти хранится
+весь декодированный растр до 33 554 432 пикселей и до 16 384 по каждой
+стороне. Потоковое чтение COG, внешние файлы привязки и раскраска числовых
+моделей высот не реализованы.
 
 ## Сетевые источники демо
 

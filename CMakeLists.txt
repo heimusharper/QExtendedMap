@@ -49,20 +49,37 @@ if(QEM_QUICK)
                 src/quick/rastertilelayer.h src/quick/rastertilelayer.cpp
                 src/quick/rasterwarp.h src/quick/rasterwarp.cpp
                 src/quick/mapitems.h src/quick/mapitems.cpp
+                src/quick/geotiffsource.h src/quick/geotiffsource.cpp
                 src/quick/tilesources.h src/quick/tilesources.cpp src/quick/capabilities.cpp
                 src/quick/xyztilesource.h src/quick/xyztilesource.cpp)
     target_include_directories(QExtendedMap PUBLIC src/quick)
     target_link_libraries(QExtendedMap PUBLIC QExtendedMapCore Qt6::Quick
         PRIVATE Qt6::Network Qt6::Xml Qt6::Concurrent SQLite::SQLite3)
+    find_package(TIFF QUIET)
+    find_path(GEOTIFF_INCLUDE_DIR geotiff.h PATH_SUFFIXES geotiff)
+    find_library(GEOTIFF_LIBRARY geotiff)
+    set(geotiff_available OFF)
+    if(QEM_PROJ AND TIFF_FOUND AND GEOTIFF_INCLUDE_DIR AND GEOTIFF_LIBRARY)
+        set(geotiff_available ON)
+    endif()
+    option(QEM_GEOTIFF "Enable GeoTIFF sources via libgeotiff and PROJ" ${geotiff_available})
+    if(QEM_GEOTIFF AND QEM_PROJ)
+        if(NOT geotiff_available)
+            message(FATAL_ERROR "QEM_GEOTIFF requires libtiff and libgeotiff development packages")
+        endif()
+        target_include_directories(QExtendedMap PRIVATE ${GEOTIFF_INCLUDE_DIR})
+        target_link_libraries(QExtendedMap PRIVATE TIFF::TIFF ${GEOTIFF_LIBRARY})
+        target_compile_definitions(QExtendedMap PUBLIC QEM_GEOTIFF)
+    endif()
     set(DEMO_PROVIDERS examples/providers.h examples/providers.cpp)
     qt_add_executable(map_demo examples/main.cpp ${DEMO_PROVIDERS})
-    qt_add_resources(map_demo demo PREFIX "/" FILES examples/yandex.png examples/Main.qml)
+    qt_add_resources(map_demo demo PREFIX "/" FILES examples/RGB.byte.tif examples/Rasterio-LICENSE.txt examples/yandex.png examples/Main.qml)
     target_link_libraries(map_demo PRIVATE QExtendedMapplugin QExtendedMap Qt6::Network)
 endif()
 
 if(BUILD_TESTING AND QEM_QUICK)
     qt_add_executable(test_quick tests/test_quick.cpp ${DEMO_PROVIDERS})
-    qt_add_resources(test_quick demo_test PREFIX "/" FILES examples/yandex.png examples/Main.qml tests/Source.qml tests/Overlays.qml tests/Layers.qml tests/Sources.qml)
+    qt_add_resources(test_quick demo_test PREFIX "/" FILES examples/RGB.byte.tif examples/yandex.png examples/Main.qml tests/Source.qml tests/Overlays.qml tests/Layers.qml tests/Sources.qml)
     target_link_libraries(test_quick PRIVATE QExtendedMapplugin QExtendedMap Qt6::Test Qt6::Network SQLite::SQLite3)
     add_test(NAME quick COMMAND test_quick)
     set_tests_properties(quick PROPERTIES ENVIRONMENT

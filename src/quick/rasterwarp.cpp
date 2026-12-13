@@ -68,6 +68,10 @@ public:
             if (in.wrapX && in.targetCrs.isEmpty())
                 point.setX(projected.x());
         }
+        if (in.projectedToPixel) {
+            const auto pixel = in.projectedToPixel->map(point);
+            return {screen, {pixel.x()/g.tileSize.width(), pixel.y()/g.tileSize.height()}};
+        }
         return {screen, {(point.x() - g.origin.x()) / (g.tileSize.width() * g.resolutionX),
                          (g.origin.y() - point.y()) / (g.tileSize.height() * g.resolutionY)}};
     }

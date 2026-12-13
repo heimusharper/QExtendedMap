@@ -26,6 +26,8 @@ int main(int argc, char **argv)
     engine.load(QUrl("qrc:/examples/Main.qml"));
     if (engine.rootObjects().isEmpty())
         return 1;
+    if (app.arguments().contains("--geotiff"))
+        QMetaObject::invokeMethod(engine.rootObjects().first(), "showGeoTiff");
     if (app.arguments().contains("--diagnostics"))
         engine.rootObjects().first()->setProperty("diagnostics", true);
     if (app.arguments().contains("--utm"))

@@ -3,6 +3,7 @@
 #include "tilematrix.h"
 #include "rasterwarp.h"
 #include "tilesources.h"
+#include "geotiffsource.h"
 #include <utility>
 #include <QCache>
 #include <QTimer>
@@ -380,7 +381,8 @@ void RasterTileLayer::updatePolish()
     const auto model = [](XyzTileSource::Projection p) {
         return p == XyzTileSource::WebMercator ? Mercator::Model::Web : Mercator::Model::Ellipsoidal;
     };
-    const bool customGrid = wmts && (!wmts->matrices.isEmpty() || !wmts->crs.isEmpty());
+    const auto *raster = qobject_cast<GeoTiffSource *>(tiles);
+    const bool customGrid = raster || (wmts && (!wmts->matrices.isEmpty() || !wmts->crs.isEmpty()));
     // One display tile at fractional zoom, bounded when overzooming a source.
     const double scale = std::exp2(map->zoomLevel() - std::floor(map->zoomLevel()));
     const int margin = qCeil(256 * scale);
@@ -391,7 +393,10 @@ void RasterTileLayer::updatePolish()
         const int dimension = 1 << z;
         const double resolution = world / (256. * dimension);
         TileMatrix matrix{{-world/2, world/2}, dimension, dimension, {256, 256}, resolution, resolution};
-        if (customGrid) {
+        if (raster) {
+            z = 0; // The file has one native pixel grid at every camera zoom.
+            matrix = raster->grid();
+        } else if (customGrid) {
             z = qMin(z, int(wmts->matrices.size()) - 1);
             const auto custom = wmts->matrix(z);
             if (!custom) {
@@ -420,10 +425,11 @@ void RasterTileLayer::updatePolish()
             frame = {};
             preview.reset();
         }
-        warp({map->camera, map->crs(), wmts ? wmts->crs : QString{},
+        warp({map->camera, map->crs(), raster ? raster->crs() : wmts ? wmts->crs : QString{},
               model(map->mapProjection()), model(tiles->projection()),
               map->crs().isEmpty() ? world/256 : map->baseResolution(), z, matrix, !customGrid,
-              customGrid ? matrix.tileSize * scale : QSize(margin, margin)});
+              customGrid && !raster ? matrix.tileSize * scale : QSize(margin, margin),
+              raster ? std::optional(raster->projectedToPixel()) : std::nullopt});
         return;
     }
     mesh.reset();

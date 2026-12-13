@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls.Basic
+import QtQuick.Dialogs
 import QtPositioning
 import QExtendedMap
 import MapDemo 1.0
@@ -22,6 +23,12 @@ Window {
     Timer {
         interval: 1000; repeat: true; running: root.diagnostics
         onTriggered: { root.fps = root.frames; root.frames = 0 }
+    }
+    function showGeoTiff() {
+        layerB.strength = 0
+        isolines.value = 0
+        objects.value = 0
+        layerA.showRaster()
     }
     function perspectiveView() { map.bearing = 26; map.tilt = 42 }
     function resetView() {
@@ -118,9 +125,29 @@ Window {
         property alias mode: provider.currentIndex
         property string problem: ""
         readonly property string credit: strength > 0 ? online.credit : ""
+        readonly property int rasterIndex: 5 + online.publicNames.length
+        readonly property bool rasterMode: mode === rasterIndex
+        function showRaster() {
+            if (!raster.supported) return
+            mode = rasterIndex
+            online.select(0, map)
+            if (raster.file.toString() === "") raster.file = "qrc:/examples/RGB.byte.tif"
+            else if (raster.ready) raster.fitToMap(map)
+        }
+        GeoTiffSource {
+            id: raster
+            objectName: "geotiff" + control.letter
+            onLoaded: if (control.rasterMode) fitToMap(map)
+        }
+        FileDialog {
+            id: picker
+            title: "Открыть GeoTIFF"
+            nameFilters: ["GeoTIFF (*.tif *.tiff *.TIF *.TIFF)"]
+            onAccepted: raster.file = selectedFile
+        }
         readonly property string copyright: online.copyright
         readonly property bool yandex: (mode === 2 || mode === 3) && online.urlTemplate !== "" && strength > 0
-        readonly property XyzTileSource selected: mode === 0 ? demoSource : online
+        readonly property XyzTileSource selected: rasterMode ? raster : mode === 0 ? demoSource : online
         function failed(message) {
             if (yandex && (message.startsWith("HTTP 401") || message.startsWith("HTTP 403")))
                 message = "Яндекс · проверьте доступ и ключ"
@@ -146,10 +173,11 @@ Window {
             id: provider
             x: 14; y: 42; width: parent.width - 28
             objectName: "provider" + control.letter
-            model: [control.demoName, "Google Maps", "Яндекс · эллипсоид", "Яндекс · сфера", "Свой XYZ"].concat(Array.from(online.publicNames))
+            model: [control.demoName, "Google Maps", "Яндекс · эллипсоид", "Яндекс · сфера", "Свой XYZ"].concat(Array.from(online.publicNames), raster.supported ? ["GeoTIFF · файл"] : [])
             onActivated: {
                 control.problem = ""
-                online.select(currentIndex, map)
+                if (control.rasterMode) control.showRaster()
+                else online.select(currentIndex, map)
             }
         }
         Fade {
@@ -160,10 +188,31 @@ Window {
         }
         Text {
             x: 14; y: 142; width: parent.width - 28
+            visible: !control.rasterMode
             text: online.status || control.problem ||
                   online.crs || (control.selected.projection === XyzTileSource.WebMercator ? "EPSG:3857" : "EPSG:3395")
             color: online.status || control.problem ? "#993f27" : "#54716a"
             font.pixelSize: 12; minimumPixelSize: 10; fontSizeMode: Text.HorizontalFit
+        }
+        Row {
+            visible: control.rasterMode
+            x: 14; y: 140; spacing: 10
+            Text {
+                text: "Открыть…"; color: "#176763"; font.underline: true; font.pixelSize: 13
+                MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: picker.open() }
+            }
+            Text {
+                text: raster.ready ? "Вписать" : ""; color: "#176763"; font.underline: true; font.pixelSize: 13
+                MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: raster.fitToMap(map) }
+            }
+            Text {
+                width: raster.ready ? 120 : 182; elide: Text.ElideRight; font.pixelSize: 12
+                text: raster.errorString || raster.crs || "Загрузка…"
+                color: raster.errorString ? "#993f27" : "#54716a"
+                ToolTip.visible: tip.containsMouse
+                ToolTip.text: raster.errorString || raster.file.toString()
+                MouseArea { id: tip; anchors.fill: parent; hoverEnabled: true }
+            }
         }
     }
 
@@ -309,6 +358,7 @@ Window {
             Waypoint { opacity: objects.value; coordinate: map.finish; label: "B" }
             Rectangle {
                 anchors.centerIn: parent
+                visible: !layerA.rasterMode && !layerB.rasterMode
                 width: 30; height: 30; radius: 15
                 color: "transparent"; border.width: 2; border.color: "#163f41"
             }

@@ -2,6 +2,7 @@
 #include "maptransform.h"
 #include "tilematrix.h"
 #include <QImage>
+#include <QTransform>
 #include <QHash>
 #include <atomic>
 
@@ -21,6 +22,7 @@ struct WarpInput {
     TileMatrix grid;
     bool wrapX = false;
     QSize buffer{0, 0};
+    std::optional<QTransform> projectedToPixel = std::nullopt;
 };
 
 struct WarpPlan {

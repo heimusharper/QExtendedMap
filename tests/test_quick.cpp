@@ -1,5 +1,6 @@
 #include "../examples/providers.h"
 #include "rasterwarp.h"
+#include "geotiffsource.h"
 #include "projprojection.h"
 #include "tilesources.h"
 #include <sqlite3.h>
@@ -423,6 +424,53 @@ private slots:
         QVERIFY((map.fromCoordinate(grabbed) - moved).manhattanLength() < 1e-6);
     }
 
+    void geoTiff()
+    {
+        GeoTiffSource source;
+        if (!source.supported())
+            QSKIP("GeoTIFF disabled");
+        QQuickWindow window;
+        window.setColor(Qt::magenta);
+        window.resize(400, 360);
+        ExtendedMap map(window.contentItem());
+        map.setSize(window.size());
+        map.setSource(&source);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto local = dir.filePath("local.tif");
+        QVERIFY(QFile::copy(":/examples/RGB.byte.tif", local));
+        source.setFile(QUrl::fromLocalFile(local));
+        QTRY_VERIFY(source.ready() || !source.errorString().isEmpty());
+        QVERIFY2(source.ready(), qPrintable(source.errorString()));
+        QCOMPARE(source.crs(), "EPSG:32618");
+        QCOMPARE(source.rasterSize(), QSize(791,718));
+        const auto inverse = source.projectedToPixel();
+        QVERIFY(inverse.map(QPointF(101985,2826915)).manhattanLength() < 1e-6);
+        QVERIFY((inverse.map(QPointF(339315,2611485))-QPointF(791,718)).manhattanLength() < 1e-6);
+        QVERIFY(std::abs(source.center().latitude()-24.56158) < .00002);
+        QVERIFY(std::abs(source.center().longitude()+77.75791) < .00002);
+        auto tile = source.generator()(0,0,0);
+        QCOMPARE(tile.pixelColor(0,0).alpha(), 0);
+        QCOMPARE(tile.pixelColor(395,359).alpha(), 255);
+        QVERIFY(source.fitToMap(&map));
+        QCOMPARE(map.center(), source.center());
+        QTRY_VERIFY(window.grabWindow().pixelColor(200,180) != QColor(Qt::magenta));
+        QCOMPARE(window.grabWindow().pixelColor(2,2), QColor(Qt::magenta));
+        map.setBearing(29);
+        map.setProjection(XyzTileSource::EllipsoidalMercator);
+        map.pan(16, 8);
+        QTRY_VERIFY(window.grabWindow().pixelColor(184,172) != QColor(Qt::magenta));
+        source.setFile(QUrl("qrc:/examples/no-such-file.tif"));
+        QTRY_VERIFY(!source.errorString().isEmpty());
+        QVERIFY(!source.ready());
+        QTRY_COMPARE(window.grabWindow().pixelColor(200,180), QColor(Qt::magenta));
+        source.setFile(QUrl("qrc:/examples/RGB.byte.tif"));
+        source.setFile({});
+        QVERIFY(!source.ready() && source.errorString().isEmpty());
+    }
+
     void mbtiles()
     {
         QTemporaryDir dir;
@@ -790,7 +838,7 @@ private slots:
         for (auto *name : {"providerA", "providerB"}) {
             auto *combo = window->findChild<QQuickItem *>(name);
             QVERIFY(combo);
-            QCOMPARE(combo->property("count").toInt(), ProjProjection::available ? 13 : 12);
+            QCOMPARE(combo->property("count").toInt(), (ProjProjection::available ? 13 : 12) + int(GeoTiffSource().supported()));
         }
         fadeB->setProperty("value", 0.);
         selector->setProperty("currentIndex", 5);
@@ -822,6 +870,15 @@ private slots:
         QVERIFY(QMetaObject::invokeMethod(window, "resetView"));
         QCOMPARE(map->center(), QGeoCoordinate(60, 30));
         QCOMPARE(map->zoomLevel(), 10.);
+        auto *sample = window->findChild<GeoTiffSource *>("geotiffA");
+        QVERIFY(sample);
+        if (sample->supported()) {
+            QVERIFY(QMetaObject::invokeMethod(window, "showGeoTiff"));
+            QTRY_VERIFY(sample->ready());
+            QCOMPARE(map->center(), sample->center());
+            QCOMPARE(a->source(), sample);
+            QCOMPARE(b->opacity(), 0.);
+        }
     }
 
     void httpTiles()
