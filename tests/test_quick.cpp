@@ -16,6 +16,66 @@ using namespace qem;
 class QuickTest : public QObject {
     Q_OBJECT
 private slots:
+    void overlays()
+    {
+        QQmlEngine engine;
+        QQmlComponent component(&engine, QUrl("qrc:/tests/Overlays.qml"));
+        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+        QQuickWindow window;
+        window.resize(500, 400);
+        std::unique_ptr<QObject> object(component.create());
+        auto *map = qobject_cast<ExtendedMap *>(object.get());
+        QVERIFY(map);
+        map->setParentItem(window.contentItem());
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        auto *marker = map->findChild<QQuickItem *>("marker");
+        auto *circle = map->findChild<QQuickItem *>("circle");
+        auto *route = map->findChild<QQuickItem *>("route");
+        auto *area = map->findChild<QQuickItem *>("area");
+        QVERIFY(marker && circle && route && area);
+        auto pixel = [&](QGeoCoordinate geo) {
+            return window.grabWindow().pixelColor(map->fromCoordinate(geo).toPoint());
+        };
+        const QGeoCoordinate reference(60, 30);
+        for (auto crs : {XyzTileSource::WebMercator, XyzTileSource::EllipsoidalMercator}) {
+            map->source()->setProjection(crs);
+            QTRY_COMPARE(pixel({60.2, 29.5}), QColor(Qt::red));
+            QTRY_VERIFY((marker->position() + QPointF(5, 9) -
+                         map->fromCoordinate({60.2, 29.5})).manhattanLength() < 1e-6);
+            QTRY_COMPARE(pixel({59.8, 30}), QColor(Qt::blue));
+            QTRY_COMPARE(pixel({60.2, 30.5}), QColor(Qt::magenta));
+            QTRY_COMPARE(pixel(reference.atDistanceAndAzimuth(10500, 90)), QColor(Qt::cyan));
+            QTRY_COMPARE(pixel(reference.atDistanceAndAzimuth(13500, 90)), window.color());
+        }
+        map->setZoomLevel(8.5);
+        map->pan(20, -14);
+        QTRY_COMPARE(pixel({60.2, 29.5}), QColor(Qt::red));
+        QTRY_COMPARE(pixel({60.2, 30.5}), QColor(Qt::magenta));
+        QTRY_COMPARE(pixel({59.8, 30}), QColor(Qt::blue));
+        QTRY_COMPARE(pixel(reference.atDistanceAndAzimuth(10500, 90)), QColor(Qt::cyan));
+        QVERIFY(circle->setProperty("radius", 0.));
+        QVERIFY(area->setProperty("path", QVariant::fromValue(QList<QGeoCoordinate>{})));
+        QVERIFY(marker->setProperty("coordinate", QVariant::fromValue(QGeoCoordinate{})));
+        QTRY_COMPARE(pixel(reference), window.color());
+        QTRY_COMPARE(pixel({60.2, 30.5}), window.color());
+        QTRY_COMPARE(pixel({60.2, 29.5}), window.color());
+
+        map->setZoomLevel(3);
+        map->setCenter({0, 0});
+        const QList<QGeoCoordinate> crossing{{0, 179}, {0, -179}};
+        QVERIFY(route->setProperty("path", QVariant::fromValue(crossing)));
+        QTRY_COMPARE(route->width(), 0.);
+        QTRY_COMPARE(pixel({0, 0}), window.color());
+        map->setCenter({0, 180});
+        QTRY_COMPARE(pixel({0, 180}), QColor(Qt::blue));
+        QVERIFY(route->width() < 25);
+        const QList<QGeoCoordinate> polygon{{2, 179}, {2, -179}, {-2, -179}, {-2, 179}};
+        QVERIFY(area->setProperty("path", QVariant::fromValue(polygon)));
+        QTRY_COMPARE(pixel({0, 180}), QColor(Qt::magenta));
+        QVERIFY(area->width() < 25);
+    }
+
     void declarativeSource()
     {
         QQmlEngine engine;

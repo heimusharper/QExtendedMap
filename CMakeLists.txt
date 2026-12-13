@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(QExtendedMap VERSION 0.2.0 LANGUAGES CXX)
+project(QExtendedMap VERSION 0.3.0 LANGUAGES CXX)
 
 find_package(Qt6 6.8 REQUIRED COMPONENTS Core Positioning)
 add_library(QExtendedMapCore STATIC
@@ -31,6 +31,7 @@ if(QEM_QUICK)
         URI QExtendedMap
         OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/QExtendedMap
         SOURCES src/quick/extendedmap.h src/quick/extendedmap.cpp
+                src/quick/mapitems.h src/quick/mapitems.cpp
                 src/quick/xyztilesource.h src/quick/xyztilesource.cpp)
     target_include_directories(QExtendedMap PUBLIC src/quick)
     target_link_libraries(QExtendedMap PUBLIC QExtendedMapCore Qt6::Quick
@@ -42,7 +43,7 @@ endif()
 
 if(BUILD_TESTING AND QEM_QUICK)
     qt_add_executable(test_quick tests/test_quick.cpp)
-    qt_add_resources(test_quick demo_test PREFIX "/" FILES examples/Main.qml tests/Source.qml)
+    qt_add_resources(test_quick demo_test PREFIX "/" FILES examples/Main.qml tests/Source.qml tests/Overlays.qml)
     target_link_libraries(test_quick PRIVATE QExtendedMapplugin QExtendedMap Qt6::Test Qt6::Network)
     add_test(NAME quick COMMAND test_quick)
     set_tests_properties(quick PROPERTIES ENVIRONMENT

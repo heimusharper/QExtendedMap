@@ -27,6 +27,7 @@ public:
     Q_INVOKABLE void pan(double dx, double dy);
     Q_INVOKABLE void zoomAt(QPointF pixel, double level);
 signals:
+    void viewChanged();
     void sourceChanged();
     void zoomLevelChanged();
     void centerChanged();
@@ -39,6 +40,7 @@ protected:
     void mouseMoveEvent(QMouseEvent *) override;
     void wheelEvent(QWheelEvent *) override;
 private:
+    friend class MapShape;
     void resetSource();
     MapTransform view() const;
     MapCamera camera{{0, 0}, {}, 2};

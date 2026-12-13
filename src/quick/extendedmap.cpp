@@ -138,6 +138,7 @@ void ExtendedMap::resetSource()
     setCenter(center());
     setZoomLevel(zoomLevel());
     polish();
+    emit viewChanged();
     update();
 }
 
@@ -151,6 +152,7 @@ void ExtendedMap::setCenter(QGeoCoordinate value)
         return;
     camera.center = value;
     polish();
+    emit viewChanged();
     emit centerChanged();
 }
 
@@ -163,6 +165,7 @@ void ExtendedMap::setZoomLevel(double value)
         return;
     camera.zoomLevel = value;
     polish();
+    emit viewChanged();
     emit zoomLevelChanged();
 }
 
@@ -223,6 +226,7 @@ void ExtendedMap::geometryChange(const QRectF &rect, const QRectF &old)
     QQuickItem::geometryChange(rect, old);
     camera.viewport = rect.size();
     polish();
+    emit viewChanged();
 }
 
 void ExtendedMap::updatePolish()

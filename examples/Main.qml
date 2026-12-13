@@ -14,6 +14,7 @@ Window {
     readonly property var reference: QtPositioning.coordinate(60, 30)
     property var location: reference
     property real level: 10
+    property bool overlays: true
 
     function resetView() {
         location = reference
@@ -43,11 +44,31 @@ Window {
     }
     Row {
         anchors.right: parent.right; anchors.rightMargin: 24; y: 23; spacing: 8
+        Action {
+            label: root.overlays ? "Скрыть объекты" : "Показать объекты"
+            onTriggered: root.overlays = !root.overlays
+        }
         Action { label: "−"; onTriggered: root.level = Math.max(0, root.level - 1) }
         Text { width: 72; height: 36; text: "z  " + root.level.toFixed(2); color: "#173d40"
                horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
         Action { label: "+"; onTriggered: root.level = Math.min(19, root.level + 1) }
         Action { label: "К точке 60°, 30°"; onTriggered: root.resetView() }
+    }
+
+    component Waypoint: MapQuickItem {
+        required property string label
+        visible: root.overlays
+        anchorPoint: Qt.point(15, 15)
+        sourceItem: Rectangle {
+            width: 30; height: 30; radius: 15
+            color: "#193778"; border.color: "white"; border.width: 2
+            Text {
+                anchors.centerIn: parent
+                text: waypoint.label
+                color: "white"; font.bold: true; font.pixelSize: 14
+            }
+        }
+        id: waypoint
     }
 
     component Panel: Rectangle {
@@ -70,6 +91,41 @@ Window {
                         Math.min(85.0511287798066, center.latitude)), center.longitude)
             }
             onZoomLevelChanged: root.level = zoomLevel
+
+            readonly property var start: QtPositioning.coordinate(59.916, 29.76)
+            readonly property var finish: QtPositioning.coordinate(60.075, 30.195)
+            MapPolygon {
+                visible: root.overlays
+                path: [QtPositioning.coordinate(59.954, 30.088),
+                       QtPositioning.coordinate(59.971, 30.21),
+                       QtPositioning.coordinate(59.937, 30.279),
+                       QtPositioning.coordinate(59.887, 30.222),
+                       QtPositioning.coordinate(59.902, 30.115)]
+                color: "#44bd6505"
+                border.color: "#ab580b"
+                border.width: 2
+            }
+            MapCircle {
+                visible: root.overlays
+                center: QtPositioning.coordinate(60.067, 29.827)
+                radius: 3900
+                color: "#304253b5"
+                border.color: "#394ca0"
+                border.width: 2
+            }
+            MapPolyline {
+                visible: root.overlays
+                path: [map.start, QtPositioning.coordinate(59.947, 29.84),
+                       QtPositioning.coordinate(59.944, 29.947),
+                       QtPositioning.coordinate(59.971, 30.006),
+                       QtPositioning.coordinate(60.015, 30.068),
+                       QtPositioning.coordinate(60.031, 30.057),
+                       QtPositioning.coordinate(60.063, 30.103), map.finish]
+                line.width: 5
+                line.color: "#29469a"
+            }
+            Waypoint { coordinate: map.start; label: "A" }
+            Waypoint { coordinate: map.finish; label: "B" }
             Rectangle {
                 anchors.centerIn: parent
                 width: 30; height: 30; radius: 15
