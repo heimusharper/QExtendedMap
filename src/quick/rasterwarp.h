@@ -20,12 +20,15 @@ struct WarpInput {
     int zoom;
     TileMatrix grid;
     bool wrapX = false;
+    QSize buffer{0, 0};
 };
 
 struct WarpPlan {
     struct Vertex { float x, y, u, v; };
-    QSize size;
+    QSize size; // Original viewport, independent of the buffered image.
+    QRect renderRect;
     QString error;
+    int visibleCount = 0;
     QList<Request> requests;
     QList<QList<Vertex>> triangles; // parallel to requests, three vertices per triangle
     static WarpPlan build(const WarpInput &input, const std::atomic_bool &cancelled);

@@ -149,15 +149,24 @@ private slots:
         QVERIFY(map.baseLayer()->tileCount() >= 1);
     }
 
-    void rotatedPanKeepsVisibleTile()
+    void bufferedPan_data()
     {
+        QTest::addColumn<double>("bearing");
+        QTest::newRow("flat") << 0.;
+        QTest::newRow("rotated") << 37.;
+    }
+
+    void bufferedPan()
+    {
+        QFETCH(double, bearing);
         class CountingSource : public XyzTileSource {
         public:
             std::shared_ptr<std::atomic_int> calls = std::make_shared<std::atomic_int>(0);
             Generator generator() const override
             {
-                return [counter = calls](int, int, int) {
-                    ++*counter;
+                return [counter = calls](int, int x, int y) {
+                    if (x == 4 && y == 3)
+                        ++*counter;
                     QImage image(256, 256, QImage::Format_RGB32);
                     image.fill(Qt::blue);
                     return image;
@@ -172,12 +181,16 @@ private slots:
         map.setSize(window.size());
         map.setZoomLevel(3);
         map.setCenter({21.943, 22.5}); // Middle of tile 3/4/3.
-        map.setBearing(37);
+        map.setBearing(bearing);
         map.setSource(&source);
         window.show();
         QVERIFY(QTest::qWaitForWindowExposed(&window));
         QTRY_COMPARE(window.grabWindow().pixelColor(40, 40), QColor(Qt::blue));
         QCOMPARE(source.calls->load(), 1);
+        if (bearing == 0.)
+            QCOMPARE(map.baseLayer()->tileCount(), 9);
+        else
+            QVERIFY(map.baseLayer()->tileCount() >= 9);
         QSignalSpy plans(map.baseLayer(), &RasterTileLayer::statisticsChanged);
         for (int i = 0; i < 4; ++i) {
             plans.clear();
@@ -222,6 +235,7 @@ private slots:
                         Mercator::Model::Web, Mercator::Model::Ellipsoidal,
                         half/128, 10, grid, true};
         const std::atomic_bool cancelled{false};
+        input.buffer = {256,256};
         int flat = 0;
         for (double tilt : {0., 42., 60.}) {
             input.camera.tilt = tilt;
@@ -245,9 +259,15 @@ private slots:
             else
                 QVERIFY(count > flat);
             const auto frame = plan.render(images);
+            QCOMPARE(frame.offset().x(), -256);
+            QCOMPARE(frame.width(), 360 + 512);
+            if (!tilt)
+                QCOMPARE(frame.offset().y(), -256);
+            QCOMPARE(frame.height() + frame.offset().y(), 240 + 256);
             for (int y = 0; y < frame.height(); ++y)
                 for (int x = 0; x < frame.width(); ++x)
-                    QCOMPARE(frame.pixel(x,y), qRgb(0,255,0));
+                    QVERIFY2(frame.pixel(x,y) == qRgb(0,255,0),
+                             qPrintable(QString("tilt %1, pixel %2,%3").arg(tilt).arg(x).arg(y)));
         }
     }
 
@@ -703,6 +723,9 @@ private slots:
                     return;
                 const auto path = socket->readLine().split(' ').at(1);
                 paths << QString::fromUtf8(path);
+                // Simulate slow margins by serving only the center tile for this source.
+                if (path.startsWith("/slow/") && path != "/slow/3/4/3.png")
+                    return;
                 socket->readAll();
                 QImage image(256, 256, QImage::Format_RGB32);
                 image.fill(path.startsWith("/a/") ? Qt::red : Qt::blue);
@@ -746,6 +769,15 @@ private slots:
         QTRY_VERIFY(paths.contains("/b/10/597/298.png"));
         map.setSource(nullptr);
         QTRY_COMPARE(window.grabWindow().pixelColor(200, 100), window.color());
+        map.setCenter({21.943, 22.5});
+        map.setBearing(37);
+        map.setZoomLevel(3);
+        source.setProjection(XyzTileSource::WebMercator);
+        source.setUrlTemplate(base + "slow/{z}/{x}/{y}.png");
+        map.setSource(&source);
+        QTRY_COMPARE(window.grabWindow().pixelColor(70, 70), QColor(Qt::blue));
+        QVERIFY(paths.filter("/slow/").size() > 1);
+        map.setSource(nullptr);
     }
 };
 

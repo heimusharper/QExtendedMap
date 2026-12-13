@@ -19,6 +19,8 @@ public:
     // Throws std::invalid_argument for unusable camera or scale.
     MapTransform(std::shared_ptr<const MapProjection> projection,
                  const MapCamera &camera, double unitsPerPixelAtZoomZero);
+    // Height above the viewport available before reaching the horizon.
+    double horizonMargin() const { return perspective > 0 ? tiltCos / perspective - midpoint.y() : qInf(); }
     MapTransform topDown() const;
     QPointF projectedToScreen(QPointF point) const;
     QPointF screenToProjected(QPointF pixel) const;

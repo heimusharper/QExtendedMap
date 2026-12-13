@@ -184,7 +184,28 @@ WarpPlan WarpPlan::build(const WarpInput &in, const std::atomic_bool &cancelled)
     Mesh mesh{in, view, *target, *source, cancelled, {}, {}};
     mesh.plan.size = in.camera.viewport.toSize();
     const double w = in.camera.viewport.width(), h = in.camera.viewport.height();
-    mesh.cell(mesh.sample({0,0}), mesh.sample({w,0}), mesh.sample({w,h}), mesh.sample({0,h}), 0);
+    const int dx = in.buffer.width(), dy = in.buffer.height();
+    // Stay clear of the singularity at the horizon, even on small tilted maps.
+    const int top = int(std::min(double(dy), view.horizonMargin() * .5));
+    mesh.plan.renderRect = QRect(QPoint(), mesh.plan.size).adjusted(-dx, -top, dx, dy);
+    const auto patch = [&](double l, double t, double r, double b) {
+        if (l < r && t < b && !cancelled && mesh.plan.error.isEmpty())
+            mesh.cell(mesh.sample({l,t}), mesh.sample({r,t}), mesh.sample({r,b}), mesh.sample({l,b}), 0);
+    };
+    // Requests follow insertion order. Finish the viewport before its margins.
+    patch(0, 0, w, h);
+    mesh.plan.visibleCount = int(mesh.plan.requests.size());
+    const bool visibleOk = mesh.plan.error.isEmpty();
+    patch(-dx, -top, w+dx, 0);
+    patch(-dx, h, w+dx, h+dy);
+    patch(-dx, 0, 0, h);
+    patch(w, 0, w+dx, h);
+    if (visibleOk && !mesh.plan.error.isEmpty() && !cancelled) {
+        // A very dense matrix may fit the viewport but exceed the tile budget with margins.
+        auto reduced = in;
+        reduced.buffer = {0, 0};
+        return build(reduced, cancelled);
+    }
     return std::move(mesh.plan);
 }
 
@@ -192,9 +213,10 @@ WarpPlan WarpPlan::build(const WarpInput &in, const std::atomic_bool &cancelled)
 // at pixel centers without running a CRS transformation for every pixel.
 QImage WarpPlan::render(const QHash<QString, QImage> &images) const
 {
-    QImage result(size, QImage::Format_ARGB32_Premultiplied);
+    QImage result(renderRect.size(), QImage::Format_ARGB32_Premultiplied);
     if (result.isNull())
         return {};
+    result.setOffset(renderRect.topLeft());
     result.fill(Qt::transparent);
     for (int i = 0; i < requests.size(); ++i) {
         const auto tile = images.value(requests[i].key).convertToFormat(result.format());
@@ -207,12 +229,12 @@ QImage WarpPlan::render(const QHash<QString, QImage> &images) const
             const double det = bx*cy - by*cx;
             if (std::abs(det) < 1e-10)
                 continue;
-            const int x0 = int(std::min({a.x,b.x,c.x})), y0 = int(std::min({a.y,b.y,c.y}));
-            const int x1 = qMin(size.width(), qCeil(std::max({a.x,b.x,c.x})));
-            const int y1 = qMin(size.height(), qCeil(std::max({a.y,b.y,c.y})));
-            for (int y = qMax(0,y0); y < y1; ++y) {
-                auto *line = reinterpret_cast<QRgb *>(result.scanLine(y));
-                for (int x = qMax(0,x0); x < x1; ++x) {
+            const int x0 = qFloor(std::min({a.x,b.x,c.x})), y0 = qFloor(std::min({a.y,b.y,c.y}));
+            const int x1 = qMin(renderRect.right()+1, qCeil(std::max({a.x,b.x,c.x})));
+            const int y1 = qMin(renderRect.bottom()+1, qCeil(std::max({a.y,b.y,c.y})));
+            for (int y = qMax(renderRect.top(),y0); y < y1; ++y) {
+                auto *line = reinterpret_cast<QRgb *>(result.scanLine(y - renderRect.top()));
+                for (int x = qMax(renderRect.left(),x0); x < x1; ++x) {
                     const double dx = x+.5-a.x, dy = y+.5-a.y;
                     const double s = (dx*cy-dy*cx)/det, t = (dy*bx-dx*by)/det;
                     if (s < -1e-6 || t < -1e-6 || s+t > 1.000001)
@@ -221,7 +243,7 @@ QImage WarpPlan::render(const QHash<QString, QImage> &images) const
                     const double v0 = a.v + s*(b.v-a.v) + t*(c.v-a.v);
                     const int tx = qBound(0, int(u * tile.width()), tile.width()-1);
                     const int ty = qBound(0, int(v0 * tile.height()), tile.height()-1);
-                    line[x] = reinterpret_cast<const QRgb *>(tile.constScanLine(ty))[tx];
+                    line[x - renderRect.left()] = reinterpret_cast<const QRgb *>(tile.constScanLine(ty))[tx];
                 }
             }
         }

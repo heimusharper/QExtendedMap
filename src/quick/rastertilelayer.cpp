@@ -52,9 +52,12 @@ public:
         return result;
     }
 
-    void select(const QList<Request> &requests, std::function<void()> complete = {})
+    void select(const QList<Request> &requests, std::function<void()> complete = {},
+                int visibleCount = 0, std::function<void()> visible = {})
     {
         ready = std::move(complete);
+        viewportReady = std::move(visible);
+        missingVisible.clear();
         pending.clear();
         wanted.clear();
         for (const auto &r : requests) {
@@ -67,6 +70,8 @@ public:
                 images.insert(r.key, *image);
                 continue;
             }
+            if (viewportReady && wanted.size() <= visibleCount)
+                missingVisible.insert(r.key);
             if (!active.contains(r.key))
                 pending.append(r);
             // Crop only a previously loaded ancestor; never request extra tiles.
@@ -91,7 +96,8 @@ public:
     }
 
 private:
-    std::function<void()> ready;
+    std::function<void()> ready, viewportReady;
+    QSet<QString> missingVisible;
     RasterTileLayer *map;
     QNetworkAccessManager network;
     QCache<QString, QImage> cache{32768}; // KiB
@@ -101,6 +107,7 @@ private:
     void finish(const Request &r, QImage image, const QString &error = {})
     {
         active.remove(r.key);
+        missingVisible.remove(r.key);
         if (!image.isNull()) {
             if (wanted.contains(r.key)) {
                 images.insert(r.key, image);
@@ -154,8 +161,12 @@ private:
                     decode(r, reply->readAll());
             });
         }
-        if (ready && pending.isEmpty() && active.isEmpty())
+        if (ready && pending.isEmpty() && active.isEmpty()) {
+            viewportReady = {};
             std::exchange(ready, {})();
+        } else if (viewportReady && missingVisible.isEmpty()) {
+            std::exchange(viewportReady, {})();
+        }
     }
 };
 
@@ -234,6 +245,7 @@ void RasterTileLayer::rememberView()
     if (!map || map->size().isEmpty())
         return;
     const auto view = map->view();
+    frameViewport = boundingRect();
     footprint.clear();
     for (auto pixel : QPolygonF(boundingRect()))
         footprint << view.screenToProjected(pixel);
@@ -267,31 +279,32 @@ void RasterTileLayer::warp(const WarpInput &input)
             update();
             return;
         }
-        auto completed = std::make_shared<bool>(false);
-        auto draw = [this, plan, stop, completed](bool finalFrame) {
+        auto revision = std::make_shared<int>(0);
+        auto draw = [this, plan, stop, revision]() {
             if (*stop)
                 return;
-            *completed = finalFrame;
+            const int version = ++*revision;
             auto *result = new QFutureWatcher<QImage>(this);
-            connect(result, &QFutureWatcher<QImage>::finished, this, [this, result, stop, completed, finalFrame] {
+            connect(result, &QFutureWatcher<QImage>::finished, this, [this, result, stop, revision, version] {
                 result->deleteLater();
-                if (*stop || (!finalFrame && *completed))
+                if (*stop || version != *revision)
                     return;
                 auto *map = qobject_cast<ExtendedMap *>(parentItem());
                 if (!map || map->size().isEmpty())
                     return;
                 rememberView();
                 frame = result->result();
-                placements = {{QString(), boundingRect(), 0, 1}};
+                placements = {{QString(), QRect(frame.offset(), frame.size()), 0, 1}};
                 update();
             });
             result->setFuture(QtConcurrent::run([plan, images = loader->snapshot()] {
                 return plan.render(images);
             }));
         };
-        loader->select(plan.requests, [draw] { draw(true); });
-        if (!*completed && !loader->previews.isEmpty())
-            draw(false);
+        // Do not wait for slow offscreen tiles before showing the viewport.
+        loader->select(plan.requests, draw, plan.visibleCount, draw);
+        if (!*revision && !loader->previews.isEmpty())
+            draw();
     });
     watcher->setFuture(QtConcurrent::run([input, stop = cancelled] {
         return WarpPlan::build(input, *stop);
@@ -323,6 +336,9 @@ void RasterTileLayer::updatePolish()
         return p == XyzTileSource::WebMercator ? Mercator::Model::Web : Mercator::Model::Ellipsoidal;
     };
     const bool customGrid = wmts && (!wmts->matrices.isEmpty() || !wmts->crs.isEmpty());
+    // One display tile at fractional zoom, bounded when overzooming a source.
+    const double scale = std::exp2(map->zoomLevel() - std::floor(map->zoomLevel()));
+    const int margin = qCeil(256 * scale);
     if (map->bearing() != 0 || map->tilt() != 0 || !map->crs().isEmpty() || customGrid) {
         // Keep the current selection until the new warp plan is ready.
         // select() then retains shared tiles even with the memory cache off.
@@ -350,10 +366,9 @@ void RasterTileLayer::updatePolish()
                     break;
                 next << p;
             }
-            const QRectF oldRect(QPointF(), mesh ? mesh->size : frame.size());
-            reuse = next.size() >= 4 && QTransform::quadToQuad(QPolygonF(oldRect), next, preview);
+            reuse = next.size() >= 4 && QTransform::quadToQuad(QPolygonF(frameViewport), next, preview);
             if (reuse && !mesh)
-                placements.append({QString(), oldRect, 0, 1});
+                placements.append({QString(), QRect(frame.offset(), frame.size()), 0, 1});
         }
         if (!reuse) {
             mesh.reset();
@@ -362,7 +377,8 @@ void RasterTileLayer::updatePolish()
         }
         warp({map->camera, map->crs(), wmts ? wmts->crs : QString{},
               model(map->mapProjection()), model(tiles->projection()),
-              map->crs().isEmpty() ? world/256 : map->baseResolution(), z, matrix, !customGrid});
+              map->crs().isEmpty() ? world/256 : map->baseResolution(), z, matrix, !customGrid,
+              customGrid ? matrix.tileSize * scale : QSize(margin, margin)});
         return;
     }
     mesh.reset();
@@ -377,8 +393,9 @@ void RasterTileLayer::updatePolish()
     const double span = world / n;
     const TileMatrix grid{{-half, half}, n, n, {256, 256}, span / 256, span / 256};
     const auto view = map->view();
-    const auto top = view.screenToProjected({0, 0});
-    const auto bottom = view.screenToProjected({width(), height()});
+    const auto buffered = boundingRect().adjusted(-margin, -margin, margin, margin);
+    const auto top = view.screenToProjected(buffered.topLeft());
+    const auto bottom = view.screenToProjected(buffered.bottomRight());
 
     // Both XYZ grids share the same eastings. Invert the viewport into source
     // northings before choosing rows, including at the limits of coverage.
@@ -399,14 +416,14 @@ void RasterTileLayer::updatePolish()
     const int first = qMax(0, int(std::floor((half - sourceY(top.y())) / span)));
     const int end = qMin(n, int(std::ceil((half - sourceY(bottom.y())) / span)));
 
-    QList<Request> requests;
+    QList<Request> requests, deferred;
     for (int y = first; y < end; ++y) {
         const double north = grid.bounds({0, y})->bottom(); // projected Y grows northward
         const auto at = [&](double v) { return screenY(north - v * span); };
         struct Strip { double v0, v1, top, bottom; };
         QList<Strip> strips;
         const auto split = [&](auto &self, Strip s, int depth) -> void {
-            if (s.bottom <= 0 || s.top >= height())
+            if (s.bottom <= buffered.top() || s.top >= buffered.bottom())
                 return;
             if (!native && depth < 16) {
                 // Test quarter points too: the equator is an inflection point.
@@ -434,9 +451,11 @@ void RasterTileLayer::updatePolish()
             const double x1 = view.projectedToScreen(tile.topRight()).x();
             for (const auto &s : strips)
                 placements.append({key, QRectF(x0, s.top, x1 - x0, s.bottom - s.top), s.v0, s.v1});
-            requests.append({key, z, x, y});
+            const bool visible = x1 > 0 && x0 < width() && at(1) > 0 && at(0) < height();
+            (visible ? requests : deferred).append({key, z, x, y});
         }
     }
+    requests.append(deferred);
     loader->select(requests);
     statistics(requests.size(), timer.nsecsElapsed() / 1e6);
 }
