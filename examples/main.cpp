@@ -13,7 +13,10 @@ int main(int argc, char **argv)
     QGuiApplication app(argc, argv);
     ReliefSource web, ellipsoid;
     ellipsoid.setProjection(ReliefSource::EllipsoidalMercator);
+    ReliefSource contours(true);
+    contours.setProjection(ReliefSource::EllipsoidalMercator);
     QQmlApplicationEngine engine;
+    engine.rootContext()->setContextProperty("contourSource", &contours);
     engine.rootContext()->setContextProperty("webSource", &web);
     engine.rootContext()->setContextProperty("ellipsoidSource", &ellipsoid);
     engine.load(QUrl("qrc:/examples/Main.qml"));

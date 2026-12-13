@@ -1,3 +1,5 @@
+#include <algorithm>
+#include "rastertilelayer.h"
 #include "extendedmap.h"
 #include "../examples/reliefsource.h"
 #include <QQmlApplicationEngine>
@@ -16,6 +18,148 @@ using namespace qem;
 class QuickTest : public QObject {
     Q_OBJECT
 private slots:
+    void latitudeRegistration()
+    {
+        // Independent, precomputed global XYZ pixel rows at zoom 10.
+        struct Sample { double latitude, web, ellipsoid; QRgb color; };
+        const QList<Sample> samples{
+            {0, 131072, 131072, 0xfffc4151},
+            {60, 76126.52345, 76368.81009, 0xffc357b2},
+            {80, 29428.12762, 29703.78169, 0xff235bbb},
+            {-80, 232715.87238, 232440.21831, 0xff578a59}
+        };
+        class Bands : public XyzTileSource {
+        public:
+            QList<Sample> rows;
+            Generator generator() const override
+            {
+                return [rows = rows, ell = projection() == EllipsoidalMercator](int z, int, int y) {
+                    QImage image(256, 256, QImage::Format_RGB32);
+                    image.fill(Qt::black);
+                    if (z == 10) {
+                        for (const auto &row : rows) {
+                            const int local = qRound(ell ? row.ellipsoid : row.web) - y * 256;
+                            for (int j = qMax(0, local - 2); j < qMin(256, local + 2); ++j)
+                                std::fill_n(reinterpret_cast<QRgb *>(image.scanLine(j)), 256, row.color);
+                        }
+                    }
+                    return image;
+                };
+            }
+        } bands;
+        bands.rows = samples;
+        QQuickWindow window;
+        window.resize(80, 80);
+        ExtendedMap map(window.contentItem());
+        map.setSize(window.size());
+        map.setZoomLevel(10);
+        RasterTileLayer layer(&map);
+        layer.setSource(&bands);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        for (auto target : {XyzTileSource::WebMercator, XyzTileSource::EllipsoidalMercator}) {
+            map.setProjection(target);
+            bands.setProjection(target == XyzTileSource::WebMercator
+                                ? XyzTileSource::EllipsoidalMercator : XyzTileSource::WebMercator);
+            for (const auto &row : samples) {
+                map.setCenter({row.latitude, 179.99});
+                QTRY_COMPARE(window.grabWindow().pixel(40, 40), row.color);
+                QTRY_COMPARE(window.grabWindow().pixel(64, 40), row.color);
+                QCOMPARE(window.grabWindow().pixelColor(40, 45), QColor(Qt::black));
+            }
+        }
+    }
+
+    void rasterLayers()
+    {
+        class Solid : public XyzTileSource {
+        public:
+            Generator generator() const override
+            {
+                return [](int, int, int) {
+                    QImage image(256, 256, QImage::Format_RGB32);
+                    image.fill(Qt::blue);
+                    return image;
+                };
+            }
+        };
+        QQmlEngine engine;
+        QQmlComponent component(&engine, QUrl("qrc:/tests/Layers.qml"));
+        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+        QQuickWindow window;
+        window.resize(256, 256);
+        Solid blue;
+        ReliefSource relief;
+        relief.setProjection(XyzTileSource::EllipsoidalMercator);
+        std::unique_ptr<QObject> object(component.create());
+        auto *map = qobject_cast<ExtendedMap *>(object.get());
+        QVERIFY(map);
+        map->setParentItem(window.contentItem());
+        auto *layer = map->findChild<RasterTileLayer *>("upper");
+        QVERIFY(layer);
+        map->setSource(&blue);
+        layer->setSource(&relief);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        auto pixel = [&](int x, int y) { return window.grabWindow().pixelColor(x, y); };
+        const QColor red("#d64a2f");
+        QTRY_VERIFY(std::abs(pixel(128, 128).red() - 107) <= 2 &&
+                    std::abs(pixel(128, 128).blue() - 151) <= 2);
+        layer->setVisible(false);
+        QTRY_COMPARE(pixel(128, 128), QColor(Qt::blue));
+        layer->setOpacity(1);
+        layer->setVisible(true);
+        QTRY_COMPARE(pixel(128, 128), red);
+        map->setZoomLevel(10.5);
+        map->pan(32, -40);
+        QTRY_COMPARE(pixel(96, 168), red);
+        map->setProjection(XyzTileSource::EllipsoidalMercator);
+        relief.setProjection(XyzTileSource::WebMercator);
+        QTRY_COMPARE(pixel(96, 168), red);
+        layer->setSource(nullptr);
+        QTRY_COMPARE(pixel(96, 168), QColor(Qt::blue));
+        map->setSource(&relief);
+        QCOMPARE(map->mapProjection(), XyzTileSource::EllipsoidalMercator);
+        QTRY_COMPARE(pixel(96, 168), red);
+        map->resetProjection();
+        QCOMPARE(map->mapProjection(), XyzTileSource::WebMercator);
+        QTRY_COMPARE(pixel(96, 168), red);
+    }
+
+    void worldStrips()
+    {
+        class Gradient : public XyzTileSource {
+        public:
+            Generator generator() const override
+            {
+                return [](int, int, int) {
+                    QImage image(256, 256, QImage::Format_RGB32);
+                    for (int row = 0; row < 256; ++row)
+                        std::fill_n(reinterpret_cast<QRgb *>(image.scanLine(row)), 256, qRgb(row, 0, 0));
+                    return image;
+                };
+            }
+        } source;
+        QQuickWindow window;
+        window.resize(512, 252);
+        ExtendedMap map(window.contentItem());
+        map.setSize(window.size());
+        map.setZoomLevel(0);
+        map.setProjection(XyzTileSource::EllipsoidalMercator);
+        map.setSource(&source);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        QTRY_COMPARE(window.grabWindow().pixelColor(128, 128).green(), 0);
+        const auto frame = window.grabWindow();
+        for (int y = 0; y < 252; ++y) {
+            for (int x : {12, 255, 256, 500}) {
+                const auto color = frame.pixelColor(x, y);
+                QCOMPARE(color.green(), 0);
+                QVERIFY(std::abs(color.red() - (y + 2)) <= 2);
+            }
+        }
+    }
+
     void overlays()
     {
         QQmlEngine engine;
@@ -94,7 +238,10 @@ private slots:
     {
         ReliefSource web, ell;
         ell.setProjection(XyzTileSource::EllipsoidalMercator);
+        ReliefSource contours(true);
+        contours.setProjection(ReliefSource::EllipsoidalMercator);
         QQmlApplicationEngine engine;
+        engine.rootContext()->setContextProperty("contourSource", &contours);
         engine.rootContext()->setContextProperty("webSource", &web);
         engine.rootContext()->setContextProperty("ellipsoidSource", &ell);
         engine.load(QUrl("qrc:/examples/Main.qml"));

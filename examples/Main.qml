@@ -15,6 +15,7 @@ Window {
     property var location: reference
     property real level: 10
     property bool overlays: true
+    property real contourOpacity: 0.62
 
     function resetView() {
         location = reference
@@ -94,6 +95,12 @@ Window {
 
             readonly property var start: QtPositioning.coordinate(59.916, 29.76)
             readonly property var finish: QtPositioning.coordinate(60.075, 30.195)
+            RasterTileLayer {
+                objectName: "contourLayer"
+                source: contourSource
+                opacity: root.contourOpacity
+                visible: opacity > 0
+            }
             MapPolygon {
                 visible: root.overlays
                 path: [QtPositioning.coordinate(59.954, 30.088),
@@ -150,9 +157,39 @@ Window {
         text: "Центр   " + root.location.latitude.toFixed(6) + "°    " + root.location.longitude.toFixed(6) + "°"
         color: "#173d40"; font.pixelSize: 14
     }
-    Text {
-        anchors.right: parent.right; anchors.rightMargin: 24; y: parent.height - 40
-        text: "Перетаскивание — сдвиг     Колесо — масштаб"
-        font.pixelSize: 14; color: "#47656a"
+    Row {
+        anchors.right: parent.right
+        anchors.rightMargin: 24
+        y: parent.height - 48
+        spacing: 14
+        Text {
+            anchors.verticalCenter: parent.verticalCenter
+            text: "Изолинии · EPSG:3395"
+            color: "#173d40"; font.pixelSize: 14
+        }
+        Item {
+            id: slider
+            width: Math.min(210, root.width * 0.19); height: 34
+            Rectangle {
+                anchors.verticalCenter: parent.verticalCenter
+                width: parent.width; height: 5; radius: 2.5; color: "#d1dedb"
+                Rectangle { width: parent.width * root.contourOpacity; height: 5; radius: 2.5; color: "#246864" }
+                Rectangle {
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 16; height: 16; radius: 8; color: "#163f41"
+                    x: parent.width * root.contourOpacity - 8
+                }
+            }
+            MouseArea {
+                anchors.fill: parent
+                onPressed: mouse => root.contourOpacity = Math.max(0, Math.min(1, mouse.x / width))
+                onPositionChanged: mouse => root.contourOpacity = Math.max(0, Math.min(1, mouse.x / width))
+            }
+        }
+        Text {
+            anchors.verticalCenter: parent.verticalCenter
+            width: 44; text: Math.round(root.contourOpacity * 100) + "%"
+            color: "#173d40"; font.pixelSize: 14
+        }
     }
 }
