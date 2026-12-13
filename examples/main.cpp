@@ -25,6 +25,8 @@ int main(int argc, char **argv)
         return 1;
     if (app.arguments().contains("--geotiff"))
         QMetaObject::invokeMethod(engine.rootObjects().first(), "showGeoTiff");
+    else if (!app.arguments().contains("--offline") && !app.arguments().contains("--utm"))
+        QMetaObject::invokeMethod(engine.rootObjects().first(), "showIsland");
     if (app.arguments().contains("--diagnostics"))
         engine.rootObjects().first()->setProperty("diagnostics", true);
     if (app.arguments().contains("--utm"))

@@ -878,6 +878,39 @@ private slots:
             QCOMPARE(map->center(), sample->center());
             QCOMPARE(a->source(), sample);
             QCOMPARE(b->opacity(), 0.);
+
+            QVERIFY(QMetaObject::invokeMethod(window, "showIsland"));
+            QVERIFY(a->z() < b->z());
+            QCOMPARE(a->opacity(), 1.);
+            QCOMPARE(b->opacity(), .5);
+            QCOMPARE(a->source()->tileUrl(0,0,0).host(), "tile.openstreetmap.org");
+            // Keep the automated test offline before the first polish.
+            fadeA->setProperty("value", 0.);
+            auto *island = qobject_cast<GeoTiffSource *>(b->source());
+            QVERIFY(island);
+            QTRY_VERIFY(island->ready());
+            QCOMPARE(map->center(), QGeoCoordinate(24.44, -77.96));
+            const auto markers = [&] {
+                QList<QQuickItem *> items;
+                for (auto *item : map->childItems())
+                    if (item->objectName().startsWith("station"))
+                        items.append(item);
+                return items;
+            };
+            QTRY_COMPARE(markers().size(), 9);
+            const auto checkPositions = [&] {
+                for (auto *item : markers()) {
+                    auto geo = item->property("coordinate").value<QGeoCoordinate>();
+                    if (!geo.isValid() || !item->isVisible() ||
+                        (item->position() + QPointF(13,13) - map->fromCoordinate(geo)).manhattanLength() > .1)
+                        return false;
+                }
+                return true;
+            };
+            QTRY_VERIFY(checkPositions());
+            map->setBearing(30);
+            map->pan(20, -40);
+            QTRY_VERIFY(checkPositions());
         }
     }
 

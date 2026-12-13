@@ -24,6 +24,44 @@ Window {
         interval: 1000; repeat: true; running: root.diagnostics
         onTriggered: { root.fps = root.frames; root.frames = 0 }
     }
+    property bool island: false
+    // Approximate eastern shoreline traced on the embedded Rasterio sample.
+    readonly property var coast: [
+            [25.1648, -78.04838], [25.11238, -77.99352], [25.05441, -77.9661],
+            [25.00471, -77.96914], [24.93564, -77.93867], [24.86377, -77.91124],
+            [24.80016, -77.86248], [24.73652, -77.79543], [24.67284, -77.74058],
+            [24.61467, -77.72229], [24.5537, -77.72534], [24.48438, -77.71925],
+            [24.4511, -77.72839], [24.42335, -77.7101], [24.34563, -77.68572],
+            [24.30676, -77.66744], [24.24564, -77.62782], [24.21507, -77.60649],
+            [24.16781, -77.5882], [24.12054, -77.55163], [24.04263, -77.53944],
+            [23.99809, -77.52725], [23.92847, -77.50592], [23.87832, -77.49982],
+            [23.79748, -77.52725], [23.74728, -77.55468], [23.71659, -77.59125]
+    ].map(p => QtPositioning.coordinate(p[0], p[1]))
+    function sampleCoast(line, count) {
+        const distances = [0]
+        for (let i = 1; i < line.length; ++i)
+            distances.push(distances[i-1] + line[i-1].distanceTo(line[i]))
+        const result = []
+        let segment = 1
+        for (let n = 0; n < count; ++n) {
+            const d = distances[distances.length - 1] * n / (count - 1)
+            while (segment < line.length - 1 && distances[segment] < d) ++segment
+            const start = line[segment-1]
+            result.push(start.atDistanceAndAzimuth(d - distances[segment-1], start.azimuthTo(line[segment])))
+        }
+        return result
+    }
+    readonly property var stations: sampleCoast(coast, 9)
+    function showIsland() {
+        if (!layerB.hasRaster) return
+        island = true
+        objects.value = 1
+        swapped = false
+        resetView()
+        layerA.showOsm()
+        layerB.strength = 0.5
+        layerB.showRaster()
+    }
     function showGeoTiff() {
         layerB.strength = 0
         objects.value = 0
@@ -31,8 +69,8 @@ Window {
     }
     function perspectiveView() { map.bearing = 26; map.tilt = 42 }
     function resetView() {
-        map.center = reference
-        map.zoomLevel = 10
+        map.center = island ? QtPositioning.coordinate(24.44, -77.96) : reference
+        map.zoomLevel = island ? 8.85 : 10
         map.bearing = 0
         map.tilt = 0
     }
@@ -126,6 +164,12 @@ Window {
         readonly property string credit: strength > 0 ? online.credit : ""
         readonly property int rasterIndex: 5 + online.publicNames.length
         readonly property bool rasterMode: mode === rasterIndex
+        readonly property bool hasRaster: raster.supported
+        function showOsm() {
+            mode = 5
+            online.select(mode, map)
+            strength = 1
+        }
         function showRaster() {
             if (!raster.supported) return
             mode = rasterIndex
@@ -136,7 +180,8 @@ Window {
         GeoTiffSource {
             id: raster
             objectName: "geotiff" + control.letter
-            onLoaded: if (control.rasterMode) fitToMap(map)
+            onLoaded: if (control.rasterMode && !(root.island && file.toString() === "qrc:/examples/RGB.byte.tif"))
+                          fitToMap(map)
         }
         FileDialog {
             id: picker
@@ -236,7 +281,7 @@ Window {
         Text { width: 72; height: 36; text: "z  " + map.zoomLevel.toFixed(2); color: "#173d40"
                horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
         Action { label: "+"; onTriggered: map.zoomLevel = Math.min(19, map.zoomLevel + 1) }
-        Action { label: "К точке 60°, 30°"; onTriggered: root.resetView() }
+        Action { label: root.island ? "К острову" : "К точке 60°, 30°"; onTriggered: root.resetView() }
         Action { label: root.diagnostics ? "Скрыть статистику" : "Диагностика"
                  onTriggered: root.diagnostics = !root.diagnostics }
     }
@@ -274,13 +319,13 @@ Window {
         Selector {
             id: target
             y: 503; width: parent.width
-            model: projAvailable ? ["EPSG:3857 · сфера", "EPSG:3395 · эллипсоид", "EPSG:32636 · UTM 36N"]
+            model: projAvailable ? ["EPSG:3857 · сфера", "EPSG:3395 · эллипсоид", root.island ? "EPSG:32618 · UTM 18N" : "EPSG:32636 · UTM 36N"]
                                  : ["EPSG:3857 · сфера", "EPSG:3395 · эллипсоид"]
             currentIndex: root.utm && projAvailable ? 2 : 0
         }
         Text {
             y: 561; visible: parent.height > 591
-            text: "Объекты — тестовые данные."
+            text: root.island ? "Андрос · 9 условных точек на побережье" : "Объекты — тестовые данные."
             font.pixelSize: 13; color: "#47656a"
         }
     }
@@ -293,7 +338,7 @@ Window {
             id: map; objectName: "map"
             anchors.fill: parent
             projection: target.currentIndex === 1 ? XyzTileSource.EllipsoidalMercator : XyzTileSource.WebMercator
-            crs: target.currentIndex === 2 ? "EPSG:32636" : ""
+            crs: target.currentIndex === 2 ? (root.island ? "EPSG:32618" : "EPSG:32636") : ""
             baseResolution: 78271.516964
             center: root.reference
             zoomLevel: 10
@@ -314,7 +359,7 @@ Window {
             readonly property var finish: QtPositioning.coordinate(60.075, 30.195)
             MapPolygon {
                 opacity: objects.value
-                visible: root.overlays
+                visible: root.overlays && !root.island
                 path: [QtPositioning.coordinate(59.954, 30.088),
                        QtPositioning.coordinate(59.971, 30.21),
                        QtPositioning.coordinate(59.937, 30.279),
@@ -326,7 +371,7 @@ Window {
             }
             MapCircle {
                 opacity: objects.value
-                visible: root.overlays
+                visible: root.overlays && !root.island
                 center: QtPositioning.coordinate(60.067, 29.827)
                 radius: 3900
                 color: "#304253b5"
@@ -335,7 +380,7 @@ Window {
             }
             MapPolyline {
                 opacity: objects.value
-                visible: root.overlays
+                visible: root.overlays && !root.island
                 path: [map.start, QtPositioning.coordinate(59.947, 29.84),
                        QtPositioning.coordinate(59.944, 29.947),
                        QtPositioning.coordinate(59.971, 30.006),
@@ -345,8 +390,50 @@ Window {
                 line.width: 5
                 line.color: "#29469a"
             }
-            Waypoint { opacity: objects.value; coordinate: map.start; label: "A" }
-            Waypoint { opacity: objects.value; coordinate: map.finish; label: "B" }
+            Waypoint { visible: root.overlays && !root.island; opacity: objects.value; coordinate: map.start; label: "A" }
+            Waypoint { visible: root.overlays && !root.island; opacity: objects.value; coordinate: map.finish; label: "B" }
+            MapPolyline {
+                visible: root.island && root.overlays
+                opacity: objects.value
+                path: root.coast
+                line.color: "#163f41"; line.width: 5
+            }
+            MapPolyline {
+                visible: root.island && root.overlays
+                opacity: objects.value
+                path: root.coast
+                line.color: "#ffcd67"; line.width: 2.5
+            }
+            Repeater {
+                model: root.island ? root.stations : []
+                delegate: MapQuickItem {
+                    id: station
+                    required property int index
+                    required property var modelData
+                    objectName: "station" + index
+                    coordinate: modelData
+                    anchorPoint: Qt.point(13, 13)
+                    visible: root.overlays && objects.value > 0
+                    opacity: objects.value
+                    sourceItem: Rectangle {
+                        width: 26; height: 26; radius: 13
+                        border.color: "white"; border.width: 2
+                        color: hover.containsMouse ? "#ac480f" : "#123e43"
+                        Text {
+                            anchors.centerIn: parent
+                            text: station.index + 1
+                            color: "white"; font.pixelSize: 13; font.bold: true
+                        }
+                        MouseArea {
+                            id: hover; anchors.fill: parent; hoverEnabled: true
+                            acceptedButtons: Qt.NoButton
+                        }
+                        ToolTip.visible: hover.containsMouse
+                        ToolTip.text: station.coordinate.latitude.toFixed(5) + "°, "
+                                      + station.coordinate.longitude.toFixed(5) + "°"
+                    }
+                }
+            }
             Rectangle {
                 anchors.centerIn: parent
                 visible: !layerA.rasterMode && !layerB.rasterMode
